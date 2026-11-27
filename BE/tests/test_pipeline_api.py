@@ -135,6 +135,9 @@ def test_incident_answer_sets_the_drafting_mode_and_the_incident_mark(tmp_path):
         # each child's prompt carries what the other wrote, with names replaced
         joint = {call.payload["name"]: call.payload["joint_facts"] for call in env.app.state.ai_client.calls_for(AITask.INDIVIDUAL)}
         assert joint["이든"] and "친구" in joint["이든"][0] and joint["다온"] == []
+        # and its own side of the event, which the incident rules accept as evidence (R3)
+        own = {call.payload["name"]: call.payload["own_joint_facts"] for call in env.app.state.ai_client.calls_for(AITask.INDIVIDUAL)}
+        assert "밀어서 넘어졌어요" in own["서윤"][0] and "밀었어요" in own["이든"][0] and own["다온"] == []
 
 
 def test_injury_draft_places_confirmed_details_in_special_section(tmp_path):

@@ -274,6 +274,7 @@ def build_individual(
     recent_notices: list[str],
     writing_examples: str | None,
     incident: bool = False,
+    own_joint_facts: list[str] = (),
 ) -> AIRequest:
     masked_text = mask_names(block.text, other_names)
     masked_traits = mask_names(child.characteristics or "", other_names)
@@ -288,7 +289,7 @@ def build_individual(
         output_requirements = [
             "- text에는 사건사고와 무관한 일상만 쓴다. 해당 일상 관찰이 없으면 빈 문자열을 반환한다.",
             "- special_notes에는 이 아이의 사건 경위, 부위·좌우·정도와 처치 중 확인된 사실을 중복 없이 쓴다. 제목과 확인 표시 문구는 서버가 붙인다.",
-            "- 부상이 있었으면 이 아이의 관찰과 교사의 실제 답변을 확인한다. 다친 부위가 불명확하면 missing_injury_details에 body_part를, 같은 부상의 좌우가 상충하고 해소되지 않으면 laterality를 넣는다. 처치가 알려지지 않았으면 care를 넣는다.",
+            "- 부상이 있었으면 이 아이의 관찰, 교차 검토에서 확인한 이 아이의 사실, 교사의 실제 답변을 확인한다. 다친 부위가 불명확하면 missing_injury_details에 body_part를, 같은 부상의 좌우가 상충하고 해소되지 않으면 laterality를 넣는다. 처치가 알려지지 않았으면 care를 넣는다.",
             "- 같은 부상의 좌우나 부위 기록이 상충하면 교사가 답변으로 확인한 경우에만 확정한다. 답변으로 확인되지 않으면 기록이 일치하는 사실만 쓴다.",
             "- 부상 부위나 처치를 모르면 임의로 채우지 않는다. 질문 자체, 건너뛴 답변, 최근 알림장은 확인 근거가 아니다. 처치를 하지 않았다는 확인된 기록은 처치가 알려진 경우다.",
             "- 이 아이가 다치지 않았거나 부위와 처치가 모두 확인되면 missing_injury_details는 빈 배열이다.",
@@ -323,6 +324,9 @@ def build_individual(
     if answers:
         lines += ["[교사가 답한 확인 질문]"]
         lines += [f"- {mask_names(item['question'], other_names)} → {mask_names(item['answer'], other_names)}" for item in answers]
+    if own_joint_facts:
+        lines += ["[교차 검토에서 확인한 이 아이의 사실(함께 얽힌 일, 상대 아이는 \"친구\")]",
+                  *[f"- {mask_names(fact, other_names)}" for fact in own_joint_facts]]
     if joint_facts:
         lines += ["[함께 얽힌 일(상대 아이 이름은 가렸다)]", *[f"- {mask_names(fact, other_names)}" for fact in joint_facts]]
     if recent_notices:
@@ -337,6 +341,7 @@ def build_individual(
         "incident": incident,
         "common_paragraph": common_paragraph,
         "joint_facts": [mask_names(fact, other_names) for fact in joint_facts],
+        "own_joint_facts": [mask_names(fact, other_names) for fact in own_joint_facts],
         "answers": [{"question": mask_names(item["question"], other_names), "answer": mask_names(item["answer"], other_names)} for item in answers],
         "characteristics": masked_traits or None,
         "recent_notices": [mask_names(text, other_names) for text in recent_notices[:MAX_RECENT]],

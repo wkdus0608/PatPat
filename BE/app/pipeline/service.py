@@ -94,6 +94,18 @@ def joint_facts_for(review: dict, child_id: str) -> list[str]:
     return facts
 
 
+def own_joint_facts_for(review: dict, child_id: str) -> list[str]:
+    """This child's own side of each shared event, as the cross-check wrote it (the other children are "친구").
+    The cross-check puts facts such as the care given to a bitten child on that child's side even when the
+    teacher wrote them in the other child's block, so the draft needs them as this child's facts (R3, EV-21)."""
+    facts: list[str] = []
+    for event in review.get("joint_events", []):
+        fact = event["facts"].get(child_id)
+        if fact:
+            facts.append(fact)
+    return facts
+
+
 def incident_ids_of(review: dict, flags: list[dict]) -> set[str]:
     ids = set(review.get("incident_child_ids", []))
     for flag in flags:
@@ -426,7 +438,8 @@ class PipelineService:
         return {
             "child": child, "block": replace(block, text=text), "has_input": bool(text),
             "mode": mode, "answers": answers, "incident": incident or unresolved_side, "unresolved_side": unresolved_side,
-            "joint_facts": joint_facts_for(review, child.child_id), "common_paragraph": common_paragraph,
+            "joint_facts": joint_facts_for(review, child.child_id), "own_joint_facts": own_joint_facts_for(review, child.child_id),
+            "common_paragraph": common_paragraph,
             "recent": self.notices.recent_texts(ctx.teacher_id, child.child_id, ctx.session["target_date"]),
         }
 
@@ -436,7 +449,7 @@ class PipelineService:
             self.rules, cls=ctx.cls, child=child, block=inputs["block"], common=ctx.common,
             common_paragraph=inputs["common_paragraph"], other_names=ctx.other_names(child.child_id),
             mode=inputs["mode"], answers=inputs["answers"], joint_facts=inputs["joint_facts"],
-            recent_notices=inputs["recent"], writing_examples=ctx.writing_examples, incident=inputs["incident"],
+            own_joint_facts=inputs["own_joint_facts"], recent_notices=inputs["recent"], writing_examples=ctx.writing_examples, incident=inputs["incident"],
         )
         text = schemas.render_notice(
             self._call(request, ctx).data, incident=inputs["incident"], unresolved_side=inputs["unresolved_side"],

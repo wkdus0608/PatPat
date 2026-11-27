@@ -121,6 +121,18 @@ def test_parse_review_keeps_valid_flags_in_priority_order():
     assert len(parsed["joint_events"]) == 1 and parsed["incident_child_ids"] == ["A"]
 
 
+def test_parse_review_keeps_every_split_fact_of_a_child():
+    """EV-21: the care given to the bitten child came as a separate item and used to be overwritten (R3)."""
+    data = {"flags": [], "incident_child_ids": [], "joint_events": [{"child_ids": ["A", "B"], "facts": [
+        {"child_id": "A", "fact": "친구의 팔을 묾"},
+        {"child_id": "B", "fact": "친구에게 팔을 물림"},
+        {"child_id": "B", "fact": "차가운 수건을 대 줌"},
+        {"child_id": "B", "fact": " "},
+    ]}]}
+    parsed = schemas.parse_review(data, {"A", "B"})
+    assert parsed["joint_events"][0]["facts"] == {"A": "친구의 팔을 묾", "B": "친구에게 팔을 물림 차가운 수건을 대 줌"}
+
+
 def test_parse_review_caps_flags_at_ten():
     flags = [{"kind": "ambiguous", "child_ids": ["A"], "question": f"질문 {i}", "options": ["네", "아니요"]} for i in range(15)]
     assert len(schemas.parse_review({"flags": flags}, {"A"})["flags"]) == 10

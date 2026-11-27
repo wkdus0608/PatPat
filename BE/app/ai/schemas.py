@@ -229,7 +229,12 @@ def parse_review(data: dict, valid_child_ids: set[str], *, allow_common: bool = 
         facts = {}
         for item in raw.get("facts") or []:
             if isinstance(item, dict) and item.get("child_id") in valid_child_ids and isinstance(item.get("fact"), str):
-                facts[item["child_id"]] = item["fact"].strip()
+                fact = item["fact"].strip()
+                if not fact:
+                    continue
+                # the model sometimes splits one child's side into several items; keep them all, in order (R3)
+                previous = facts.get(item["child_id"])
+                facts[item["child_id"]] = f"{previous} {fact}" if previous else fact
         if len(facts) >= 2:
             events.append({"child_ids": list(facts), "facts": facts})
     incident_ids = [child_id for child_id in (data.get("incident_child_ids") or []) if child_id in valid_child_ids]
