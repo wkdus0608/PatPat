@@ -5,7 +5,7 @@ scenario runs count as real use in this course). The database is a separate file
 untouched. The answers to the product's questions are written by a person playing the teacher.
 
     set -a && . ./.env && set +a                                   # from the repository root
-    python evals/scenarios/run_scenarios.py start  --db <file>    # class, children, sessions, generate
+    python evals/scenarios/run_scenarios.py start  --db <file> [--plan <json>]  # class, children, sessions, generate
     python evals/scenarios/run_scenarios.py show   --db <file>    # questions (with flag ids) and notices
     python evals/scenarios/run_scenarios.py answer --db <file> --answers <answers.json>
     python evals/scenarios/run_scenarios.py confirm --db <file>   # confirm every draft, wait for the journals
@@ -78,7 +78,7 @@ def opened(db: Path):
 
 
 def start(args):
-    plan = json.loads(SCENARIOS.read_text(encoding="utf-8"))
+    plan = json.loads(args.plan.read_text(encoding="utf-8"))
     with opened(args.db) as (app, run):
         if run.state.get("teacher_created"):
             raise SystemExit("이미 시작한 DB입니다. 새 --db 파일을 지정하세요.")
@@ -182,6 +182,7 @@ def main():
     for name, func in (("start", start), ("show", show), ("confirm", confirm), ("journal", journal)):
         command = commands.add_parser(name)
         command.set_defaults(main=func)
+    commands.choices["start"].add_argument("--plan", type=Path, default=SCENARIOS, help="시나리오 파일(기본 scenarios.json)")
     answer_cmd = commands.add_parser("answer")
     answer_cmd.add_argument("--answers", type=Path, required=True)
     answer_cmd.set_defaults(main=answer)
