@@ -324,7 +324,12 @@ def build_individual(
         lines += ["[교사가 답한 확인 질문]"]
         lines += [f"- {mask_names(item['question'], other_names)} → {mask_names(item['answer'], other_names)}" for item in answers]
     if joint_facts:
-        lines += ["[함께 얽힌 일(상대 아이 이름은 가렸다)]", *[f"- {mask_names(fact, other_names)}" for fact in joint_facts]]
+        lines += [
+            "[함께 얽힌 일(상대 아이 쪽에서 쓴 기록, 상대 아이 이름은 가렸다)]",
+            f"- 아래 문장의 주어가 생략된 행동은 상대 아이의 행동이다. {child.name}의 행동으로 쓰지 않는다.",
+            f"- 아래 문장의 \"친구\"는 {child.name}일 수 있다. {child.name}에게 일어난 일(다친 곳, 받은 처치, 들은 사과)은 {child.name}의 사실로 쓴다.",
+            *[f"- {mask_names(fact, other_names)}" for fact in joint_facts],
+        ]
     if recent_notices:
         lines += ["[최근 알림장(반복 피하기)]"]
         lines += [f"- {mask_names(text, other_names)[:MAX_RECENT_CHARS]}" for text in recent_notices[:MAX_RECENT]]
