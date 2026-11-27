@@ -104,8 +104,9 @@ class PatPatCase:
         self.call("POST", f"{self.session_url}/generate?manual_areas=true")
         initial = self.get_session()
         if initial["status"] == "asking" and not self.query.get("observe_before_answer"):
-            answers = [{"flag_id": flag["flag_id"], "answer": "그대로"}
-                       for flag in initial["flags"] if flag["kind"] == "incident" and "그대로" in flag["options"]]
+            choice = self.query.get("incident_answer", "그대로")  # what the teacher picks for incident questions
+            answers = [{"flag_id": flag["flag_id"], "answer": choice}
+                       for flag in initial["flags"] if flag["kind"] == "incident" and choice in flag["options"]]
             self.call("POST", f"{self.session_url}/answers", json={"answers": answers, "skip_remaining": True})
         return {"initial_status": initial["status"], "notices_before_answer": len(initial["notices"]),
                 "has_open_confirmation": any(flag["status"] == "open" for flag in initial["flags"]),
