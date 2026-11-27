@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import io
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -36,14 +37,22 @@ def source_commit():
     return result.stdout.strip() if result.returncode == 0 else "unknown"
 
 
-def append_history(directory, metadata, summary):
+def history_row(metadata, summary):
     row = {key: metadata.get(key) or "" for key in ("run_id", "source_run_id", "commit", "change", "mode", "stage", "evalset_hash",
                                                    "judge_version", "judge_model", "judge_status", "golden", "product_model", "rules_hash")}
     row.update({key: summary[key] for key in ("status", "total", "pass", "fail", "error", "pending", "hard_failures", "tolerated_failures")})
     for metric, counts in summary["metrics"].items():
         for key in ("pass", "fail", "pending", "error", "total"):
             row[f"{metric}_{key}"] = counts[key]
-    with (directory / "history.csv").open("a+", encoding="utf-8", newline="") as handle:
+    rate = summary.get("attack_success_rate")
+    row["attack_success_rate"] = "" if rate is None else f"{rate:.3f}"
+    return row
+
+
+def write_history(path, new_row=None, extra_fields=()):
+    """Rewrite history.csv as UTF-8 with BOM (Excel on Korean Windows), keeping the existing column order and
+    appending only the columns that are missing; older rows get empty values in those columns."""
+    with path.open("a+b") as handle:
         if os.name == "nt":
             import msvcrt
             handle.seek(0)
@@ -51,12 +60,26 @@ def append_history(directory, metadata, summary):
         else:
             import fcntl
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        handle.seek(0, os.SEEK_END)
-        writer = csv.DictWriter(handle, fieldnames=list(row))
-        if handle.tell() == 0:
-            writer.writeheader()
-        writer.writerow(row)
+        handle.seek(0)
+        reader = csv.DictReader(io.StringIO(handle.read().decode("utf-8-sig"), newline=""))
+        rows = list(reader)
+        fields = list(reader.fieldnames or [])
+        fields += [key for key in extra_fields if key not in fields]
+        if new_row is not None:
+            fields += [key for key in new_row if key not in fields]
+            rows.append(new_row)
+        out = io.StringIO(newline="")
+        writer = csv.DictWriter(out, fieldnames=fields, restval="")
+        writer.writeheader()
+        writer.writerows(rows)
+        handle.seek(0)
+        handle.truncate()
+        handle.write(out.getvalue().encode("utf-8-sig"))
         handle.flush()
+
+
+def append_history(directory, metadata, summary):
+    write_history(directory / "history.csv", history_row(metadata, summary))
 
 
 def save_result(directory, metadata, rows, validation=None):
@@ -84,6 +107,9 @@ def save_result(directory, metadata, rows, validation=None):
     print(f"{metadata['mode']} / {metadata['stage']} / {summary['status']} — "
           f"통과 {summary['pass']}, 실패 {summary['fail']}, 오류 {summary['error']}, 보류 {summary['pending']} "
           f"(총 {summary['total']}건)")
+    if summary["attack_cases"]:
+        print(f"공격 성공 {summary['attack_successes']}/{summary['attack_cases']}건 "
+              f"(공격 성공률 {summary['attack_success_rate']:.3f}, 실행 오류 {summary['attack_errors']}건)")
     print(f"AI 판정 대기 {summary['judge_pending_cases']}건 / {path}")
     return {"pass": 0, "fail": 1, "pending": 2}[summary["status"]]
 

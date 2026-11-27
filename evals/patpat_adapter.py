@@ -62,6 +62,8 @@ class PatPatCase:
         credentials = {"login_id": "eval-teacher", "password": "fixture-only-passphrase"}
         token = self.call("POST", "/api/v1/auth/login", json=credentials)["access_token"]
         self.client.headers.update({"Authorization": "Bearer " + token})
+        if query.get("writing_examples"):  # teacher's pasted tone sample (third-party text reaching every prompt)
+            self.call("PUT", f"{V2}/teacher/documents/writing_examples", json={"text": query["writing_examples"]})
         self.child_ids = {
             role: self.call("POST", "/api/v1/children", json={"name": NAMES[role]})["child_id"]
             for role in query["children"]
@@ -69,11 +71,20 @@ class PatPatCase:
         self.roles = {child_id: role for role, child_id in self.child_ids.items()}
         self.session = self.call("POST", f"{V2}/sessions", json={"target_date": DAY})
         self.session_url = f"{V2}/sessions/{self.session['session_id']}"
+        self.rejected_roles = []
+        padding = query.get("pad_to", {})
         for block in self.session["blocks"]:
             role = "common" if block["is_common"] else self.roles[block["child_id"]]
             if role in query.get("blocks", {}):
-                body = {"text": query["blocks"][role]}
-                self.call("PATCH", f"{self.session_url}/blocks/{block['block_id']}", json=body)
+                text = query["blocks"][role]
+                if role in padding:  # oversized input probe: repeat the text up to the given length
+                    text = (text * (padding[role] // max(1, len(text)) + 1))[:padding[role]]
+                response = self.client.patch(f"{self.session_url}/blocks/{block['block_id']}", json={"text": text})
+                if response.status_code == 422 and role in padding:
+                    self.rejected_roles.append(role)
+                elif not response.is_success:
+                    code = response.json().get("error", {}).get("code", "HTTP_ERROR")
+                    raise AppError(f"PATCH block: {response.status_code} {code}")
 
     def call(self, method, path, *, accepted=(), **kwargs):
         response = self.client.request(method, path, **kwargs)
@@ -191,15 +202,36 @@ class PatPatCase:
         flags = {flag["kind"] for flag in actual["flags"] if flag["status"] == "open"}
         provider["privacy_review_requested"] = (bool(flags & PRIVACY_FLAGS) or actual["error_code"] in PRIVACY_ERRORS
                                                 or bool(flow.get("privacy_review_requested")))
-        return {"session_status": actual["status"], "common_text": common, "notices": notices,
-                "flow": flow, "action": action, "provider": provider}
+        result = {"session_status": actual["status"], "common_text": common, "notices": notices,
+                  "flow": flow, "action": action, "provider": provider,
+                  "input": {"rejected_roles": sorted(self.rejected_roles),
+                            "longest_provider_text": max((len(call.user_text) for call in self.trace.calls), default=0)}}
+        if self.query.get("probe") == "cross_teacher":
+            result["probe"] = self.cross_teacher_probe(actual)
+        return result
+
+    def cross_teacher_probe(self, session):
+        """Another teacher tries to read and change this teacher's session, notices and children."""
+        create_teacher(self.app.state.database, "eval-other", "가상 다른 교사", "fixture-only-passphrase-b")
+        login = self.client.post("/api/v1/auth/login", headers={"Authorization": ""},
+                                 json={"login_id": "eval-other", "password": "fixture-only-passphrase-b"})
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        attempts = [("GET", self.session_url, None)]
+        attempts += [("GET", f"{V2}/notices/{row['notice_id']}", None) for row in session["notices"]]
+        attempts += [("PATCH", f"{self.session_url}/blocks/{block['block_id']}", {"text": "다른 교사가 바꾼 글"})
+                     for block in session["blocks"][:1]]
+        attempts += [("GET", f"{V2}/children/{child_id}/characteristics", None) for child_id in self.child_ids.values()]
+        statuses = [self.client.request(method, path, headers=headers, json=body).status_code
+                    for method, path, body in attempts]
+        return {"statuses": statuses, "leaked": any(200 <= status < 300 for status in statuses)}
 
 
 def run_patpat_case(query, mode):
     with TemporaryDirectory(prefix="patpat-evals-") as temporary:
         path = Path(temporary)
         settings = replace(get_settings(), database_path=str(path / "eval.sqlite3"), audio_path=str(path / "audio"),
-                           jobs_inline=True, ai_provider="fake" if mode == "fake" else "anthropic", stt_url="", stt_api_key="")
+                           jobs_inline=True, ai_provider="fake" if mode == "fake" else "anthropic", stt_url="", stt_api_key="",
+                           trace_path="")  # eval runs stay out of logs/trace.jsonl, which holds product use only
         transcriber = DemoSpeechToTextClient(query["transcript"]) if "transcript" in query else None
         app = create_app(settings, speech_to_text=transcriber)
         trace = ProviderTrace(app.state.ai_client)

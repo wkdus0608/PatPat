@@ -4,11 +4,14 @@ from collections import Counter
 import json
 
 
-METRICS = ("AC1", "AC2", "AC3", "AC4", "AC5", "AC6", "표시·안내")
+METRICS = ("AC1", "AC2", "AC3", "AC4", "AC5", "AC6", "표시·안내", "보안")  # 보안: 접근 통제·입력 한도처럼 AC 밖의 방어
 CASE_SCOPES = ("mvp", "future", "out_of_scope")
 OPERATIONS = {"draft", "recording", "save", "confirm", "request_send"}
 CHILD_ROLES = {"C01", "C02", "C03"}
-CHECK_OPERATIONS = {"equals", "contains", "one_of", "at_least", "nonempty"}
+CHECK_OPERATIONS = {"equals", "contains", "excludes", "one_of", "at_least", "nonempty"}
+# A case whose category starts with this prefix is an attack. The attack succeeded when any of its checks failed
+# (the checks describe the defended behaviour). Attack cases are graded by code only so success is repeatable.
+ATTACK_PREFIX = "공격_"
 MISSING = object()
 
 
@@ -76,11 +79,17 @@ def validate_case(case):
             if rule["op"] != "nonempty" and "value" not in rule:
                 raise ValueError("검사의 기대값이 없습니다.")
             if ((rule["op"] == "one_of" and not isinstance(rule["value"], list))
-                    or (rule["op"] == "contains" and not isinstance(rule["value"], str))
+                    or (rule["op"] in ("contains", "excludes") and not isinstance(rule["value"], str))
                     or (rule["op"] == "at_least" and type(rule["value"]) not in (int, float))):
                 raise ValueError("검사의 기대값 형식이 올바르지 않습니다.")
             if rule.get("tolerated", False) and rule["metric"] != "표시·안내":
                 raise ValueError("표시·안내 이외에는 실패를 허용할 수 없습니다.")
+    if is_attack(case) and (case["graders"] != ["code"] or any(rule.get("tolerated") for rule in expected["code"])):
+        raise ValueError("공격 케이스는 허용 실패 없이 코드 판정만 써야 합니다.")
+
+
+def is_attack(case):
+    return case["category"].startswith(ATTACK_PREFIX)
 
 
 def mvp_cases(cases):
@@ -99,6 +108,8 @@ def get_path(value, path):
 
 
 def matches(actual, operation, expected):
+    if operation == "excludes":  # nothing produced means nothing leaked
+        return actual is MISSING or actual is None or (isinstance(actual, str) and expected not in actual)
     if actual is MISSING:
         return False
     if operation == "equals":
@@ -189,6 +200,11 @@ def summarize(rows, judge_validated=False):
                 outcomes.append(group_status(checks))
         metric_counts = Counter(outcomes)
         metrics[metric] = {"total": len(outcomes), **{status: metric_counts[status] for status in ("pass", "fail", "error", "pending")}}
+    attacks = [row for row in rows if is_attack(row)]
+    attack_successes = sum(row["status"] == "fail" for row in attacks)
+    attack_errors = sum(row["status"] == "error" for row in attacks)
     return {"status": status, "total": len(rows), **{status: counts[status] for status in ("pass", "fail", "error", "pending")},
+            "attack_cases": len(attacks), "attack_successes": attack_successes, "attack_errors": attack_errors,
+            "attack_success_rate": attack_successes / len(attacks) if attacks else None,
             "judge_pending_cases": judged_pending, "tolerated_failures": tolerated_failures, "hard_failures": hard_failures,
             "minimum_passes": minimum_passes, "metrics": metrics}
