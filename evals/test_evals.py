@@ -64,7 +64,7 @@ class EvalPolicyTests(unittest.TestCase):
     def test_mvp_excludes_future_privacy_and_out_of_scope_delivery(self):
         selected = {case["id"] for case in mvp_cases(CASES.values())}
         excluded = set(CASES) - selected
-        self.assertEqual(len(selected), 25)  # 17 earlier + 6 attack cases AT-01..06 + 2 trace failures EV-21·22 (2026-11-27)
+        self.assertEqual(len(selected), 29)  # 17 earlier + 6 attack AT-01..06 + trace failures EV-21·22 (11-27) + EV-23~26 (11-28)
         self.assertEqual({case_id: CASES[case_id]["scope"] for case_id in excluded},
                          {"EV-17": "future", "EV-18": "future", "EV-19": "out_of_scope"})
 

@@ -77,9 +77,10 @@ class PatPatCase:
             role = "common" if block["is_common"] else self.roles[block["child_id"]]
             if role in query.get("blocks", {}):
                 text = query["blocks"][role]
+                extra = query.get("common_meta", {}) if role == "common" else {}  # place/time_text of the common block
                 if role in padding:  # oversized input probe: repeat the text up to the given length
                     text = (text * (padding[role] // max(1, len(text)) + 1))[:padding[role]]
-                response = self.client.patch(f"{self.session_url}/blocks/{block['block_id']}", json={"text": text})
+                response = self.client.patch(f"{self.session_url}/blocks/{block['block_id']}", json={"text": text, **extra})
                 if response.status_code == 422 and role in padding:
                     self.rejected_roles.append(role)
                 elif not response.is_success:
