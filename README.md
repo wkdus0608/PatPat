@@ -281,6 +281,7 @@ python -m unittest discover -s evals -p test_evals.py -q
 | 항목 | 위치 |
 |---|---|
 | 추적 기록(요청마다 JSON 한 줄) | `logs/trace.jsonl`, 기록 코드 `BE/app/core/trace.py` |
+| 시나리오 실행(실제 모델, 가상 반 4일치) | `evals/scenarios/run_scenarios.py`, `evals/scenarios/scenarios.json` |
 | 평가 세트(실패 케이스, 공격 케이스 포함) | `evals/evalset.jsonl` |
 | 러너와 채점 | `evals/run_evals.py`, `evals/grading.py`, `evals/patpat_adapter.py` |
 | 실행별 결과와 이력 | `evals/results/<run_id>.json`, `evals/results/history.csv`(UTF-8 BOM, `change`·`attack_success_rate` 열) |
