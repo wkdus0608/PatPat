@@ -132,9 +132,10 @@ def test_incident_answer_sets_the_drafting_mode_and_the_incident_mark(tmp_path):
         state = get_session(env, session["session_id"])
         marks = {n["child_name"]: n["incident"] for n in state["notices"]}
         assert marks == {"다온": False, "이든": True, "서윤": True}
-        # each child's prompt carries what the other wrote, with names replaced
+        # each child's prompt carries its own side of the shared event, with the other name replaced (R1)
         joint = {call.payload["name"]: call.payload["joint_facts"] for call in env.app.state.ai_client.calls_for(AITask.INDIVIDUAL)}
         assert joint["이든"] and "친구" in joint["이든"][0] and joint["다온"] == []
+        assert "밀었어요" in joint["이든"][0] and "밀어서 넘어졌어요" in joint["서윤"][0]
 
 
 def test_injury_draft_places_confirmed_details_in_special_section(tmp_path):
