@@ -179,6 +179,20 @@ def test_every_task_shares_one_byte_identical_system_block(bundle):
     assert {request.task for request in requests} == set(AITask)
 
 
+def test_only_incident_notices_are_told_about_home_requests(bundle):
+    """SPEC 8: an ordinary notice must not ask the family to do something at home (R4, EV-22·EV-26)."""
+    child = ChildCtx("A", "다온")
+    block = BlockCtx("b1", "A", "점심을 거의 먹지 않았다.", ("신체운동·건강",))
+
+    def prompt(incident):
+        return prompts.build_individual(bundle, cls=CLS, child=child, block=block, common=None, common_paragraph="",
+                                        other_names=[], mode="incident_soft" if incident else "normal", answers=[],
+                                        joint_facts=[], recent_notices=[], writing_examples=None, incident=incident).user_text
+
+    assert "가정에서 해 달라는 부탁" in prompt(False) and "가정 연계" not in prompt(False)
+    assert "가정에서 해 달라는 부탁" not in prompt(True) and "가정 연계" in prompt(True)
+
+
 def test_individual_prompt_contains_nothing_of_other_children(bundle):
     child = ChildCtx("A", "다온", "서윤이와 자주 놂. 낙엽을 좋아함")
     block = BlockCtx("b1", "A", "서윤이를 밀침. 이든이도 옆에 있었음", ("사회관계",))
