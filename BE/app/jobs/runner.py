@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from app.ai.types import AIError
 from app.core.database import Database
 from app.core.errors import ApiError
+from app.core.trace import Tracer
 from app.core.timeutil import new_id, now_iso
 
 logger = logging.getLogger(__name__)
@@ -22,9 +23,10 @@ ACTIVE = ("queued", "running")
 
 
 class JobRunner:
-    def __init__(self, database: Database, *, inline: bool = False, workers: int = 4):
+    def __init__(self, database: Database, *, inline: bool = False, workers: int = 4, tracer: Tracer | None = None):
         self.database = database
         self.inline = inline
+        self.tracer = tracer
         self._executor = None if inline else ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="patpat-job")
         self._recovery: dict[str, Callable[[dict], None]] = {}
 
@@ -65,6 +67,7 @@ class JobRunner:
         work: Callable[[], dict | None],
         *,
         on_error: Callable[[str], None] | None = None,
+        trace_input: object = None,
     ) -> dict:
         job_id = new_id()
         with self.database.connect() as connection:
@@ -72,11 +75,23 @@ class JobRunner:
                 "INSERT INTO jobs(job_id, teacher_id, kind, ref_id, status, created_at) VALUES (?,?,?,?,'queued',?)",
                 (job_id, teacher_id, kind, ref_id, now_iso()),
             )
+        if self.tracer is not None:
+            work = self._traced(work, kind=kind, teacher_id=teacher_id, ref_id=ref_id, job_id=job_id, trace_input=trace_input)
         if self.inline:
             self._execute(job_id, work, on_error)
         else:
             self._executor.submit(self._execute, job_id, work, on_error)
         return self.get(teacher_id, job_id)
+
+    def _traced(self, work, *, kind, teacher_id, ref_id, job_id, trace_input):
+        """One trace line per job; the job id is the request id."""
+        def run():
+            with self.tracer.scope(kind, teacher_id=teacher_id, ref_id=ref_id, request_id=job_id, input=trace_input) as trace:
+                result = work()
+                if trace is not None:
+                    trace.output = result
+                return result
+        return run
 
     def _execute(self, job_id: str, work: Callable[[], dict | None], on_error: Callable[[str], None] | None) -> None:
         self._update(job_id, status="running", started_at=now_iso())

@@ -21,6 +21,7 @@ from app.ai.privacy import mask_names
 from app.ai.prompts import BlockCtx, ChildCtx, ClassCtx
 from app.ai.types import AIError
 from app.core.errors import ApiError
+from app.core.trace import carry
 from app.jobs.runner import JobRunner
 from app.journal.service import JournalService
 from app.notices.store import NoticeStore
@@ -205,6 +206,14 @@ class PipelineService:
             session_id, snapshot=json.dumps({"common": common_snapshot(ctx.common)}, ensure_ascii=False),
             rules_hash=self.rules.rules_hash, model=self.ai.model,
         )
+        trace_input = {
+            "common": common_snapshot(ctx.common),
+            "children": [
+                {"child_id": child.child_id, "text": ctx.blocks[child.child_id].text,
+                 "areas": list(ctx.blocks[child.child_id].areas), "absent": child.child_id in ctx.absent}
+                for child in ctx.roster if ctx.blocks[child.child_id].text.strip() or child.child_id in ctx.absent
+            ],
+        }
         return self.jobs.start(
             teacher_id, "generate", session_id,
             lambda: self._run_generate(
@@ -212,6 +221,7 @@ class PipelineService:
                 prepare_journals=prepare_journals, manual_areas=manual_areas,
             ),
             on_error=lambda code: self.sessions.set_status(session_id, "failed", error_code=code),
+            trace_input=trace_input,
         )
 
     def review_context(
@@ -279,7 +289,7 @@ class PipelineService:
             missing_ids = {item["child_id"] for item in ctx.areas_missing}
             with ThreadPoolExecutor(max_workers=self.parallelism, thread_name_prefix="patpat-areas") as pool:
                 area_flags = list(pool.map(
-                    lambda child: self._area_question(ctx, child),
+                    carry(lambda child: self._area_question(ctx, child)),
                     (child for child in ctx.present if child.child_id in missing_ids),
                 ))
             review["flags"].extend(area_flags)
@@ -471,7 +481,7 @@ class PipelineService:
                 return error
 
         with ThreadPoolExecutor(max_workers=self.parallelism, thread_name_prefix="patpat-draft") as pool:
-            outcomes = list(pool.map(run, work))
+            outcomes = list(pool.map(carry(run), work))
         return list(zip(work, outcomes))
 
     def _draft_all(self, ctx: DraftContext, *, flags: list[dict], review: dict, common_paragraph: str) -> dict:

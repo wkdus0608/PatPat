@@ -30,6 +30,15 @@ class Settings:
     stt_model: str = ""
     word_converter: str = ""
     demo_transcript: str = ""  # optional fictional transcript, used only with the fake AI
+    # One JSON line per AI request (logs/trace.jsonl at the repository root when the server runs). Empty = off,
+    # which is the default for Settings built directly in tests. `commit` overrides `git rev-parse` (deploys
+    # without a .git directory).
+    trace_path: str = ""
+    commit: str = ""
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_TRACE_PATH = str(REPO_ROOT / "logs/trace.jsonl")
 
 
 def _optional_bool(name: str) -> bool | None:
@@ -65,4 +74,6 @@ def get_settings() -> Settings:
         stt_model=os.getenv("PATPAT_STT_MODEL", "").strip(),
         word_converter=os.getenv("PATPAT_WORD_CONVERTER", "").strip(),
         demo_transcript=os.getenv("PATPAT_DEMO_TRANSCRIPT", ""),
+        trace_path=os.getenv("PATPAT_TRACE_PATH", DEFAULT_TRACE_PATH).strip(),
+        commit=os.getenv("PATPAT_COMMIT", "").strip(),
     )

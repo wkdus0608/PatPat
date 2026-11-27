@@ -5,8 +5,9 @@ from app.ai.factory import create_ai_client
 from app.ai.gateway import AIGateway
 from app.api.v2 import build_v2_app
 from app.auth.signup import build_signup_app
-from app.core.config import Settings
+from app.core.config import REPO_ROOT, Settings
 from app.core.database import Database
+from app.core.trace import Tracer, resolve_commit
 from app.jobs.router import jobs_router
 from app.jobs.runner import JobRunner
 from app.journal.router import journal_router
@@ -38,11 +39,15 @@ def install_services(
 ) -> None:
     rules = load_rules(settings.rules_path)  # raises if a rule file is missing: the server must not run without them
     ai_client = create_ai_client(settings)
-    gateway = AIGateway(ai_client, database, rules.rules_hash)
+    tracer = Tracer(
+        settings.trace_path, database, commit=settings.commit or resolve_commit(REPO_ROOT),
+        model=getattr(ai_client, "model", "") or settings.ai_model, rules_hash=rules.rules_hash,
+    )
+    gateway = AIGateway(ai_client, database, rules.rules_hash, tracer)
     profile = ProfileStore(database)
     sessions = SessionStore(database, profile)
     notices = NoticeStore(database)
-    jobs = JobRunner(database, inline=settings.jobs_inline, workers=max(2, settings.ai_parallelism))
+    jobs = JobRunner(database, inline=settings.jobs_inline, workers=max(2, settings.ai_parallelism), tracer=tracer)
     journal_store = JournalStore(database)
     journal = JournalService(
         rules=rules, store=journal_store, notices=notices, sessions=sessions, profile=profile, jobs=jobs, ai=gateway

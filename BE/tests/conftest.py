@@ -25,6 +25,7 @@ from app.writing.validation import apply_manual_text, adopt_revision, build_revi
 def isolated_database(tmp_path, monkeypatch):
     """Default-service tests also use a disposable DB, never development data."""
     monkeypatch.setenv("PATPAT_DATABASE_PATH", str(tmp_path / "test.sqlite3"))
+    monkeypatch.setenv("PATPAT_TRACE_PATH", str(tmp_path / "trace.jsonl"))  # never the repository's logs/
     from app.main import app
     app.state._state.update(create_app().state._state)
 

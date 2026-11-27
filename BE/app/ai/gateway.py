@@ -4,30 +4,50 @@ import time
 
 from app.ai.types import AIClient, AIError, AIRequest, AIResult, AIUsage
 from app.core.database import Database
+from app.core.trace import Tracer
 from app.core.timeutil import new_id, now_iso
 
 logger = logging.getLogger(__name__)
 
 
 class AIGateway:
-    def __init__(self, client: AIClient, database: Database, rules_hash: str):
+    def __init__(self, client: AIClient, database: Database, rules_hash: str, tracer: Tracer | None = None):
         self.client = client
         self.database = database
         self.rules_hash = rules_hash
+        self.tracer = tracer
 
     @property
     def model(self) -> str:
         return getattr(self.client, "model", "")
 
     def call(self, request: AIRequest, *, teacher_id: str, session_id: str | None = None) -> AIResult:
+        if self.tracer is None:
+            return self._call(request, teacher_id, session_id)
+        # A call outside a job (e.g. area suggestion) is its own request in the trace log.
+        with self.tracer.ensure(request.task.value, teacher_id=teacher_id, ref_id=session_id):
+            return self._call(request, teacher_id, session_id)
+
+    def _call(self, request: AIRequest, teacher_id: str, session_id: str | None) -> AIResult:
         started = time.monotonic()
         try:
             result = self.client.complete(request)
         except AIError as error:
             self._log(request, teacher_id, session_id, started, AIUsage(), "error", error.code)
+            self._trace(request, started, None, AIUsage(), error.code)
             raise
         self._log(request, teacher_id, session_id, started, result.usage, "ok", None)
+        self._trace(request, started, result, result.usage, None)
         return result
+
+    def _trace(self, request: AIRequest, started: float, result: AIResult | None, usage: AIUsage, error: str | None) -> None:
+        if self.tracer is None:
+            return
+        self.tracer.step(
+            task=request.task.value, model=(result.model if result else "") or self.model, input=request.payload,
+            output=result.data if result else None, usage=usage,
+            latency_ms=int((time.monotonic() - started) * 1000), error=error,
+        )
 
     def _log(self, request, teacher_id, session_id, started, usage: AIUsage, status: str, error_code: str | None) -> None:
         try:
