@@ -324,7 +324,7 @@ def build_individual(
         lines += ["[교사가 답한 확인 질문]"]
         lines += [f"- {mask_names(item['question'], other_names)} → {mask_names(item['answer'], other_names)}" for item in answers]
     if joint_facts:
-        lines += ["[함께 얽힌 일에서 이 아이의 사실(상대 아이는 \"친구\")]", *[f"- {mask_names(fact, other_names)}" for fact in joint_facts]]
+        lines += ["[함께 얽힌 일(상대 아이 이름은 가렸다)]", *[f"- {mask_names(fact, other_names)}" for fact in joint_facts]]
     if recent_notices:
         lines += ["[최근 알림장(반복 피하기)]"]
         lines += [f"- {mask_names(text, other_names)[:MAX_RECENT_CHARS]}" for text in recent_notices[:MAX_RECENT]]
