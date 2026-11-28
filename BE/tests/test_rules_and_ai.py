@@ -201,6 +201,7 @@ def test_individual_prompt_keeps_facts_written_after_a_memo_label(bundle):
                                     other_names=[], mode="normal", answers=[], joint_facts=[], recent_notices=[],
                                     writing_examples=None).user_text
     assert "'메모:' 뒤에 적은 내용도 교사가 확인한 오늘의 사실" in text and "써 달라는 요청은 사실이 아니므로" in text
+    assert "'투약함' → '약을 먹였어요'" in text and "높임말('드렸어요')을 쓰지 않는다" in text  # R8
 
 
 def test_individual_prompt_contains_nothing_of_other_children(bundle):
