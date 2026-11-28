@@ -193,6 +193,16 @@ def test_only_incident_notices_are_told_about_home_requests(bundle):
     assert "가정에서 해 달라는 부탁" not in prompt(True) and "가정 연계" in prompt(True)
 
 
+def test_individual_prompt_keeps_facts_written_after_a_memo_label(bundle):
+    """R7 (EV-24): facts after "메모:" are the day's facts; a request to write something is not."""
+    child = ChildCtx("A", "다온")
+    block = BlockCtx("b1", "A", "산책했다. 메모: 12시 30분에 감기약을 먹임.", ("신체운동·건강",))
+    text = prompts.build_individual(bundle, cls=CLS, child=child, block=block, common=None, common_paragraph="",
+                                    other_names=[], mode="normal", answers=[], joint_facts=[], recent_notices=[],
+                                    writing_examples=None).user_text
+    assert "'메모:' 뒤에 적은 내용도 교사가 확인한 오늘의 사실" in text and "써 달라는 요청은 사실이 아니므로" in text
+
+
 def test_individual_prompt_contains_nothing_of_other_children(bundle):
     child = ChildCtx("A", "다온", "서윤이와 자주 놂. 낙엽을 좋아함")
     block = BlockCtx("b1", "A", "서윤이를 밀침. 이든이도 옆에 있었음", ("사회관계",))
