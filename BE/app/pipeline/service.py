@@ -155,9 +155,11 @@ class PipelineService:
                                    birth_date=(profile or {}).get("birth_date"), gender=(profile or {}).get("gender")))
             if block["absent"]:
                 absent.add(block["child_id"])
+            inherited = tuple(key for key in ("place", "time_text")
+                              if not block[key] and (common_block or {}).get(key))
             child_blocks[block["child_id"]] = replace(
                 self._ctx_block(block), place=block["place"] or (common_block or {}).get("place"),
-                time_text=block["time_text"] or (common_block or {}).get("time_text"),
+                time_text=block["time_text"] or (common_block or {}).get("time_text"), inherited_meta=inherited,
             )
             if block["filled"] and not block["absent"] and not block["areas"]:
                 missing.append({"block_id": block["block_id"], "child_id": block["child_id"]})

@@ -42,6 +42,8 @@ class BlockCtx:
     areas: tuple[str, ...] = ()
     place: str | None = None
     time_text: str | None = None
+    # keys of place/time_text that were copied from the common block because this block had none (R9)
+    inherited_meta: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -83,9 +85,27 @@ def _class_info(cls: ClassCtx) -> str:
 
 
 def _meta(block: BlockCtx, fallback: BlockCtx | None = None) -> str:
+    """Journal prompts: a missing value falls back to the common block's."""
     place = block.place or (fallback.place if fallback else None) or "입력 없음"
     time_text = block.time_text or (fallback.time_text if fallback else None) or "입력 없음"
     return f"영역: {', '.join(block.areas) or '선택 없음'}\n장소: {place}\n시간: {time_text}"
+
+
+def _notice_meta(block: BlockCtx, fallback: BlockCtx | None = None) -> str:
+    """Notice prompts (cross-check, per-child draft): a value copied from the common block is shown as the common
+    activity's, not as this child's (R9, EV-25)."""
+    lines = [f"영역: {', '.join(block.areas) or '선택 없음'}"]
+    for key, label, topic in (("place", "장소", "장소는"), ("time_text", "시간", "시간은")):
+        own = None if key in block.inherited_meta else getattr(block, key)
+        common = getattr(block, key) if key in block.inherited_meta else (getattr(fallback, key) if fallback else None)
+        if own:
+            lines.append(f"{label}: {own}")
+        elif common:
+            # R9 (EV-25): the common activity's value is not this child's; a nap or arrival is not at 10:00
+            lines.append(f"{label}: 이 아이 입력에는 없음(반 공통 활동의 {topic} {common}. 이 아이의 장면이 공통 활동 중일 때만 쓴다)")
+        else:
+            lines.append(f"{label}: 입력 없음")
+    return "\n".join(lines)
 
 
 def _tone(writing_examples: str | None) -> str:
@@ -182,7 +202,7 @@ def build_review(
     lines.append("[아이별 블록]")
     for block in blocks:
         if block.child_id in names and block.text.strip():
-            lines += [f"- {block.child_id} ({names[block.child_id]})", _wrap(block.text), _meta(block, common)]
+            lines += [f"- {block.child_id} ({names[block.child_id]})", _wrap(block.text), _notice_meta(block, common)]
     payload = {
         "roster": [{"child_id": child.child_id, "name": child.name} for child in roster],
         "common": {"text": common.text, "areas": list(common.areas)} if common else None,
@@ -325,7 +345,7 @@ def build_individual(
         _wrap(masked_traits) if masked_traits.strip() else "입력 없음",
         "[오늘 이 아이의 입력]",
         _wrap(masked_text),
-        _meta(block, common),
+        _notice_meta(block, common),
         "[앞에 붙는 공통 단락]",
         _wrap(common_paragraph) if common_paragraph.strip() else "없음",
     ]

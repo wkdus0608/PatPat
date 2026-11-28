@@ -394,3 +394,26 @@ def test_gateway_records_usage_and_failures(tmp_path, bundle):
     with database.connect() as connection:
         rows = connection.execute("SELECT task, status, error_code, rules_hash, session_id FROM ai_calls ORDER BY rowid").fetchall()
     assert [tuple(row) for row in rows] == [("areas", "ok", None, "hash123", "S"), ("common", "error", "AI_UNAVAILABLE", "hash123", "S")]
+
+
+def test_notice_prompts_show_the_common_time_as_the_common_activitys(tmp_path):
+    """R9 (EV-25): a nap is not at the common activity's 10:00. Own values stay; journal prompts are unchanged."""
+    from tests.flow_helpers import add_children, block_of, fill, open_session, running_env, V2
+
+    with running_env(tmp_path) as env:
+        add_children(env, ["다온", "이든"])
+        session = open_session(env)
+        fill(env, session, None, "간식 시간에 생일 축하를 했다.", ("사회관계",), place="교실", time_text="10:00")
+        fill(env, session, "다온", "다온이는 낮잠 시간에 뒤척였다.", ("신체운동·건강",))
+        fill(env, session, "이든", "이든이는 블록을 쌓았다.", ("자연탐구",), place="블록 영역", time_text="11:00")
+        job = env.client.post(f"{V2}/sessions/{session['session_id']}/generate?manual_areas=true", headers=env.headers).json()
+        assert job["status"] == "completed", job
+        calls = {call.payload["name"]: call.user_text for call in env.app.state.ai_client.calls_for(AITask.INDIVIDUAL)}
+        assert "시간: 이 아이 입력에는 없음(반 공통 활동의 시간은 10:00" in calls["다온"]
+        assert "장소: 이 아이 입력에는 없음(반 공통 활동의 장소는 교실" in calls["다온"]
+        assert "장소: 블록 영역" in calls["이든"] and "시간: 11:00" in calls["이든"]
+        review = env.app.state.ai_client.calls_for(AITask.REVIEW)[0].user_text
+        assert "이 아이 입력에는 없음(반 공통 활동의 시간은 10:00" in review
+        # the journal still gets the place/time it had before (calculated by its own path)
+        journal = [call.user_text for call in env.app.state.ai_client.calls_for(AITask.JOURNAL_INDIVIDUAL)]
+        assert all("이 아이 입력에는 없음" not in text for text in journal)
