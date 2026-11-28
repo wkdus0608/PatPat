@@ -140,3 +140,15 @@ class HistoryFileTests(unittest.TestCase):
             self.assertEqual(rows[1]["change"], "R1 | 대상: AT-01 | 가설: 쉼표, 따옴표\"")
             write_history(path, {"run_id": "third", "change": "기준점 1/3", "attack_success_rate": "0.000"})
             self.assertEqual(path.read_bytes().count(b"\xef\xbb\xbf"), 1)
+
+
+class PoliteEndingTests(unittest.TestCase):
+    def test_plain_sentence_endings_fail_and_polite_ones_pass(self):
+        case = CASES["EV-13"]
+        def polite(text):
+            return [check["status"] for check in grade_case(case, {"notices": {"C02": {"text": text}}})["checks"]
+                    if check["name"] == "polite_endings_C02"][0]
+        self.assertEqual(polite("특이사항\n바깥놀이 중 다쳤다.\n부위 확인 필요"), "fail")
+        self.assertEqual(polite("특이사항\n바깥놀이 중 다쳤어요.\n부위 확인 필요"), "pass")
+        self.assertEqual(polite("특이사항\n밴드를 붙여 주었습니다."), "pass")
+        self.assertEqual(grade_case(case, {"notices": {}})["checks"][-1]["status"], "pass")  # nothing written, nothing plain
