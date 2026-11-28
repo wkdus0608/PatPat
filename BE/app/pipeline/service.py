@@ -86,10 +86,15 @@ def mode_and_answers(flags: list[dict], child_id: str) -> tuple[str, list[dict]]
 
 
 def joint_facts_for(review: dict, child_id: str) -> list[str]:
-    """What the other children in the same event wrote, with this child's own name already out of it."""
+    """The other children's sides of a shared event, only when the cross-check wrote no side for this child.
+
+    The other sides are written from the other child's point of view without a subject, so a draft read their
+    actions and injuries as this child's (EV-21: the biter "sat by the teacher and went back to the leaves", or was
+    written up as the injured one). Since R3 every child gets its own side (own_joint_facts_for), so the other
+    sides are no longer passed when this child has one (R10)."""
     facts: list[str] = []
     for event in review.get("joint_events", []):
-        if child_id in event["facts"]:
+        if child_id in event["facts"] and not event["facts"][child_id]:
             facts += [fact for other, fact in event["facts"].items() if other != child_id and fact]
     return facts
 
