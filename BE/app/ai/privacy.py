@@ -7,14 +7,17 @@ import re
 from collections.abc import Iterable
 
 # A name is masked only as a word of its own: nothing glued in front ("목소리" keeps "소리"), and after it only the
-# 이-suffix, a particle, a space, punctuation or the end ("소리치고", "보라색", "큰 소리로" keep the word). A name followed
-# by a space cannot be told from an ordinary word by code ("소리 탐색"), so it is still masked: a leaked name is worse
-# than an odd word (R14, EV-80).
+# 이-suffix, a particle, a space, punctuation or the end ("소리치고", "보라색", "큰 소리로" keep the word).
+# A bare name (no particle after it) is a name only where a name can stand: at the start of the text, a sentence or a
+# line, after a mark such as "," "·" or a quote, or after a word ending in a particle ("유준이는 소리 옆에서"). After a
+# word that modifies it ("악기 소리 탐색", "큰 소리") it is the ordinary word and stays (R18, EV-80: the team chose the
+# ordinary word over R14's "always mask").
 _BEFORE = r"(?<![0-9A-Za-z가-힣])"
 _PARTICLE = r"(?:하고|한테|에게|라고|처럼|보다|이랑|[이가은는을를와과랑의도만에께야아])"
 _BOUNDARY = r"(?:[^가-힣]|$)"  # anything that is not Hangul ends the word: space, punctuation, "·", digits
 _AFTER_I = rf"(?=(?:하고|한테|에게|라고|처럼|[를은는가와랑의도만에께야네였었])|{_BOUNDARY})"
-_AFTER_NAME = rf"(?={_PARTICLE}|{_BOUNDARY})"
+# Endings of the word before a bare name that make it a name: particles and -에서/-께서.
+_NAME_LEAD = re.compile(r"(?:에서|께서|하고|한테|에게|이랑|[이가은는을를와과랑의도만에])$")
 _PARTICLE_FIX = (("을", "를"), ("은", "는"), ("과", "와"), ("이야", "야"), ("이랑", "랑"))
 
 
@@ -29,10 +32,30 @@ def mask_names(text: str, names: Iterable[str], replacement: str = "친구") -> 
     for name in _usable(names):
         escaped = re.escape(name)
         text = re.sub(_BEFORE + escaped + "이" + _AFTER_I, replacement, text)
-        text = re.sub(_BEFORE + escaped + _AFTER_NAME, replacement, text)
+        text = re.sub(_BEFORE + escaped + rf"(?={_PARTICLE})", replacement, text)
+        text = re.sub(_BEFORE + escaped + rf"(?={_BOUNDARY})",
+                      lambda match: replacement if _stands_as_name(match.string, match.start()) else match.group(0), text)
     for wrong, right in _PARTICLE_FIX:
         text = text.replace(replacement + wrong, replacement + right)
     return text
+
+
+def _stands_as_name(text: str, start: int) -> bool:
+    before = text[:start].rstrip(" \t")
+    if not before or not re.match(r"[가-힣]", before[-1]):
+        return True  # start of the text or a line, or after punctuation, a quote or a mark
+    return bool(_NAME_LEAD.search(before.split()[-1]))
+
+
+def output_names(names: Iterable[str], sent: str) -> list[str]:
+    """Names to mask in the model's answer: all but those it was sent only as an ordinary word.
+
+    What the model was sent was masked already, so a name left in it stands where a name cannot ("악기 소리 탐색").
+    The model can only copy that word ("악기 소리를 탐색"), so masking it in the answer would break the word (R18, EV-80).
+    `sent` is the request's user text: the system text is the fixed rules, whose ordinary words ("바스락 소리를") are
+    not names.
+    """
+    return [name for name in names if not (name and name in sent and "\0" not in mask_names(sent, [name], "\0"))]
 
 
 def find_names(text: str, names: Iterable[str]) -> list[str]:

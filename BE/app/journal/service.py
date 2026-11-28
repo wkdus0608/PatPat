@@ -5,7 +5,7 @@ import re
 from app.ai import observations, prompts, schemas
 from app.ai.anthropic_client import NotConfiguredAIClient
 from app.ai.gateway import AIGateway
-from app.ai.privacy import mask_names
+from app.ai.privacy import mask_names, output_names
 from app.ai.prompts import BlockCtx, ChildCtx, ClassCtx
 from app.ai.types import AIError
 from app.core.errors import ApiError
@@ -227,7 +227,8 @@ class JournalService:
                 incident=notice["incident"], from_inputs=from_inputs,
             )
         result = self.ai.call(request, teacher_id=teacher_id, session_id=notice["session_id"])
-        return mask_names(schemas.render_journal(result.data, body, block.areas), other_names), False
+        names = output_names(other_names, request.user_text)
+        return mask_names(schemas.render_journal(result.data, body, block.areas), names), False
 
     def _generate(self, teacher_id: str, notice: dict, entry_ids: list[str], texts: dict[str, str], source_version: int) -> dict:
         cls, child, other_names = self._writing_context(teacher_id, notice)

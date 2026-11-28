@@ -11,7 +11,7 @@ from app.ai.factory import create_ai_client
 from app.ai.fake import FakeAIClient
 from app.ai.gateway import AIGateway
 from app.ai.lint import keep_example_emoticons, lint_notice
-from app.ai.privacy import find_names, mask_names
+from app.ai.privacy import find_names, mask_names, output_names
 from app.ai.prompts import BlockCtx, ChildCtx, ClassCtx
 from app.ai.types import (
     AIBadOutput, AINotConfigured, AIRateLimited, AIRefusal, AIRequest, AITask, AITruncated, AIUnavailable,
@@ -83,7 +83,15 @@ def test_child_term_follows_the_band():
     ("소리치고 뛰었다", ["소리"], "소리치고 뛰었다"),
     ("큰 소리로 노래", ["소리"], "큰 소리로 노래"),
     ("소리가 웃음", ["소리"], "친구가 웃음"),
-    ("소리 탐색", ["소리"], "친구 탐색"),  # cannot tell a name from a word here: masked on purpose
+    ("소리 탐색", ["소리"], "친구 탐색"),  # a bare name at the start of a sentence is a name
+    # R18 (EV-80): a bare name after a word that modifies it is the ordinary word; after a particle it is a name
+    ("음악 영역에서 악기 소리 탐색을 했다.", ["소리"], "음악 영역에서 악기 소리 탐색을 했다."),
+    ("큰 소리, 작은 북", ["소리"], "큰 소리, 작은 북"),
+    ("유준이는 소리 옆에서 북을 쳤다.", ["소리"], "유준이는 친구 옆에서 북을 쳤다."),
+    ("북을 쳤다. 소리 옆에서 웃었다.", ["소리"], "북을 쳤다. 친구 옆에서 웃었다."),
+    ("블록을 쌓았다.\n소리 따라 쌓음", ["소리"], "블록을 쌓았다.\n친구 따라 쌓음"),
+    ("'소리 차례야'", ["소리"], "'친구 차례야'"),
+    ("놀이터에서 소리 옆에 섰다", ["소리"], "놀이터에서 친구 옆에 섰다"),
     ("'내 다음은 유준이야'", ["유준"], "'내 다음은 친구야'"),
     ("유준이하고 놀았다", ["유준"], "친구하고 놀았다"),
     ("유준이한테 줬다", ["유준"], "친구한테 줬다"),
@@ -92,6 +100,17 @@ def test_child_term_follows_the_band():
 ])
 def test_mask_names_handles_korean_particles(text, names, expected):
     assert mask_names(text, names) == expected
+
+
+def test_output_keeps_a_name_the_model_was_sent_only_as_a_word():
+    # R18 (EV-80): "소리" reached the model only as an ordinary word, so its answer "악기 소리를" is that word
+    sent = mask_names("음악 영역에서 악기 소리 탐색을 했다. 큰 소리로 노래를 불렀다.", ["소리", "유준"])
+    assert output_names(["소리", "유준"], sent) == ["유준"]
+    assert mask_names("악기 소리를 탐색했어요.", output_names(["소리"], sent)) == "악기 소리를 탐색했어요."
+    # a name sent where a name stands, or never sent, is still masked in the answer
+    assert output_names(["소리"], "소리가 웃었다.") == ["소리"]
+    assert output_names(["소리"], "악기 소리 탐색. 소리가 웃었다.") == ["소리"]
+    assert output_names(["서윤"], "블록을 쌓았다.") == ["서윤"]
 
 
 def test_find_names_ignores_one_letter_names():

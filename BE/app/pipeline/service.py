@@ -17,7 +17,7 @@ from app.ai import observations, prompts, schemas
 from app.ai.anthropic_client import NotConfiguredAIClient
 from app.ai.gateway import AIGateway
 from app.ai.lint import keep_example_emoticons, lint_notice, remove_unsourced_links
-from app.ai.privacy import mask_names
+from app.ai.privacy import mask_names, output_names
 from app.ai.prompts import BlockCtx, ChildCtx, ClassCtx
 from app.ai.types import AIError
 from app.core.errors import ApiError
@@ -377,7 +377,8 @@ class PipelineService:
             self.rules, cls=ctx.cls, common=replace(ctx.common, text=common_text), all_names=ctx.all_names,
             writing_examples=ctx.writing_examples, answers=answers,
         )
-        return mask_names(schemas.require_text(self._call(request, ctx).data, "text"), ctx.all_names)
+        text = schemas.require_text(self._call(request, ctx).data, "text")
+        return mask_names(text, output_names(ctx.all_names, request.user_text))
 
     # --- answers ---------------------------------------------------------------------------------------------------------------------
     def submit_answers(self, teacher_id: str, session_id: str, answers: list[dict], skip_remaining: bool) -> dict:
@@ -461,7 +462,7 @@ class PipelineService:
         text = schemas.render_notice(
             self._call(request, ctx).data, incident=inputs["incident"], unresolved_side=inputs["unresolved_side"],
         )
-        return mask_names(text, ctx.other_names(child.child_id))
+        return mask_names(text, output_names(ctx.other_names(child.child_id), request.user_text))
 
     @staticmethod
     def draft_payload(ctx: DraftContext, inputs: dict, individual: str) -> dict:
