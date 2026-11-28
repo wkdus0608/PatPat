@@ -76,6 +76,19 @@ def test_child_term_follows_the_band():
     ("서윤이와 함께", ["서윤"], "친구와 함께"),
     ("민들레를 봄", ["민"], "민들레를 봄"),
     ("이름 없음", ["서윤"], "이름 없음"),
+    # R14 (EV-80): a name inside a word is a word, and the 이-suffix forms of a name ending in a consonant
+    ("목소리가 크다", ["소리"], "목소리가 크다"),
+    ("종소리를 들음", ["소리"], "종소리를 들음"),
+    ("보라색 바구니", ["보라"], "보라색 바구니"),
+    ("소리치고 뛰었다", ["소리"], "소리치고 뛰었다"),
+    ("큰 소리로 노래", ["소리"], "큰 소리로 노래"),
+    ("소리가 웃음", ["소리"], "친구가 웃음"),
+    ("소리 탐색", ["소리"], "친구 탐색"),  # cannot tell a name from a word here: masked on purpose
+    ("'내 다음은 유준이야'", ["유준"], "'내 다음은 친구야'"),
+    ("유준이하고 놀았다", ["유준"], "친구하고 놀았다"),
+    ("유준이한테 줬다", ["유준"], "친구한테 줬다"),
+    ("다온, 이든과 함께", ["다온", "이든"], "친구, 친구와 함께"),
+    ("이든·서윤 이야기", ["이든", "서윤"], "친구·친구 이야기"),
 ])
 def test_mask_names_handles_korean_particles(text, names, expected):
     assert mask_names(text, names) == expected
