@@ -27,17 +27,45 @@ def _usable(names: Iterable[str]) -> list[str]:
     return sorted(unique, key=len, reverse=True)
 
 
-def mask_names(text: str, names: Iterable[str], replacement: str = "친구") -> str:
-    """Replace each name (with its 이-suffix and a following particle) by `replacement`."""
+def mask_names(text: str, names: Iterable[str], replacement: str = "친구", labels: dict[str, str] | None = None) -> str:
+    """Replace each name (with its 이-suffix and a following particle) by `replacement`, or by its own label."""
+    used = set()
     for name in _usable(names):
         escaped = re.escape(name)
-        text = re.sub(_BEFORE + escaped + "이" + _AFTER_I, replacement, text)
-        text = re.sub(_BEFORE + escaped + rf"(?={_PARTICLE})", replacement, text)
+        word = (labels or {}).get(name, replacement)
+        used.add(word)
+        text = re.sub(_BEFORE + escaped + "이" + _AFTER_I, word, text)
+        text = re.sub(_BEFORE + escaped + rf"(?={_PARTICLE})", word, text)
         text = re.sub(_BEFORE + escaped + rf"(?={_BOUNDARY})",
-                      lambda match: replacement if _stands_as_name(match.string, match.start()) else match.group(0), text)
-    for wrong, right in _PARTICLE_FIX:
-        text = text.replace(replacement + wrong, replacement + right)
+                      lambda match: word if _stands_as_name(match.string, match.start()) else match.group(0), text)
+    for word in used:
+        for wrong, right in _PARTICLE_FIX:
+            text = text.replace(word + wrong, word + right)
     return text
+
+
+FRIEND_LABELS = ("친구", "다른 친구", "또 다른 친구")
+
+
+def named_in(text: str, names: Iterable[str]) -> list[str]:
+    """The names that stand as a name in `text`, in the order they first appear."""
+    found = []
+    for name in _usable(names):
+        masked = mask_names(text, [name], "\0")
+        if "\0" in masked:
+            found.append((masked.index("\0"), name))
+    return [name for _, name in sorted(found)]
+
+
+def friend_labels(text: str, names: Iterable[str]) -> dict[str, str] | None:
+    """'친구', '다른 친구', '또 다른 친구' for two or more other children in one child's record (R19, EV-51).
+
+    With one word for every child the draft cannot tell who did what ("친구가 발로 차서 … 친구가 도와주었다").
+    """
+    named = named_in(text, names)
+    if len(named) < 2:
+        return None
+    return {name: FRIEND_LABELS[min(index, len(FRIEND_LABELS) - 1)] for index, name in enumerate(named)}
 
 
 def _stands_as_name(text: str, start: int) -> bool:

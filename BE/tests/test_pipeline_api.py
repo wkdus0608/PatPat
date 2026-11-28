@@ -213,6 +213,39 @@ def test_same_injury_keeps_the_shared_fact_until_the_teacher_confirms_the_side(t
             assert "좌우 확인 필요" not in notice["edited_text"]
 
 
+@pytest.mark.parametrize("choice", [None, observations.FRIEND_SAME])
+def test_two_other_children_in_one_record_ask_how_to_tell_them_apart(tmp_path, choice):
+    # R19 (EV-51): both other children became "친구", so the draft read the kicker as the helper
+    record = "평가아동나가 발로 차서 탑이 무너졌다. 평가아동다가 블록을 주워 다시 쌓는 것을 도와주었다."
+    with running_env(tmp_path) as env:
+        child_id, _, _ = add_children(env, ["평가아동가", "평가아동나", "평가아동다"])
+        session = open_session(env)
+        sid = session["session_id"]
+        fill(env, session, "평가아동가", record)
+        assert generate(env, sid)["result"]["phase"] == "asking"
+        flag = next(flag for flag in get_session(env, sid)["flags"] if flag["kind"] == observations.FRIEND_LABELS)
+        assert flag["child_ids"] == [child_id] and flag["options"] == list(observations.FRIEND_OPTIONS)
+        assert "2명" in flag["question"]
+        answer(env, sid, {"answers": [{"flag_id": flag["flag_id"], "answer": choice}], "skip_remaining": True})
+
+        call, = env.app.state.ai_client.calls_for(AITask.INDIVIDUAL)
+        assert "평가아동나" not in call.user_text and "평가아동다" not in call.user_text
+        assert observations.FRIEND_SAME not in call.user_text  # the choice is not a fact for the draft
+        if choice is None:  # skipped: still told apart
+            assert "친구가 발로 차서" in call.payload["text"] and "다른 친구가 블록을 주워" in call.payload["text"]
+        else:
+            assert "다른 친구" not in call.payload["text"]
+
+
+def test_one_other_child_in_a_record_asks_nothing_about_friends(tmp_path):
+    with running_env(tmp_path) as env:
+        add_children(env, ["평가아동가", "평가아동나"])
+        session = open_session(env)
+        fill(env, session, "평가아동가", "평가아동나와 블록을 쌓았다.")
+        generate(env, session["session_id"])
+        assert not any(flag["kind"] == observations.FRIEND_LABELS for flag in get_session(env, session["session_id"])["flags"])
+
+
 @pytest.mark.parametrize("teacher_fact", [None, "정리한 뒤 그림책을 읽었다."])
 def test_drafting_request_pauses_generation_and_only_teacher_observations_reach_the_draft(tmp_path, teacher_fact):
     observation = "인형을 상자에 넣고 ‘이름을 써 줘’라고 말했다."

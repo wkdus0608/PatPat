@@ -299,9 +299,13 @@ def build_individual(
     writing_examples: str | None,
     incident: bool = False,
     own_joint_facts: list[str] = (),
+    name_labels: dict[str, str] | None = None,
 ) -> AIRequest:
-    masked_text = mask_names(block.text, other_names)
-    masked_traits = mask_names(child.characteristics or "", other_names)
+    def mask(text: str) -> str:
+        return mask_names(text, other_names, labels=name_labels)
+
+    masked_text = mask(block.text)
+    masked_traits = mask(child.characteristics or "")
     if mode == "incident_soft":
         mode_line = "사건사고(부드럽게 쓰기): 규칙 파일 '사건사고 알림장'과 민감표현 규칙을 따른다."
     elif incident:
@@ -338,6 +342,8 @@ def build_individual(
         "- 시간과 장소가 이 활동의 값으로 주어졌으면 문장에 자연스럽게 포함한다.",
         "- 아이 특성은 " + ("어휘 수준과 가정 연계를" if incident else "어휘 수준을") + " 정할 때만 쓰고 오늘의 사실로 쓰지 않는다.",
         "- 다른 아이의 이름을 쓰지 않는다. 상대 아이는 \"친구\"로 쓴다.",
+        *(["- 입력에서 서로 다른 아이를 '친구', '다른 친구'처럼 구별해 두었다. 누가 무엇을 했는지 섞이지 않게 그 구별을 그대로 쓴다."]
+          if name_labels else []),
         "- 최근 알림장과 같은 표현을 반복하지 않는다.",
         "- 공통 단락을 다시 쓰지 말고 이 아이에 대한 내용만 쓴다.",
         *output_requirements,
@@ -357,15 +363,15 @@ def build_individual(
     ]
     if answers:
         lines += ["[교사가 답한 확인 질문]"]
-        lines += [f"- {mask_names(item['question'], other_names)} → {mask_names(item['answer'], other_names)}" for item in answers]
+        lines += [f"- {mask(item['question'])} → {mask(item['answer'])}" for item in answers]
     if own_joint_facts:
         lines += ["[교차 검토에서 확인한 이 아이의 사실(함께 얽힌 일, 상대 아이는 \"친구\")]",
-                  *[f"- {mask_names(fact, other_names)}" for fact in own_joint_facts]]
+                  *[f"- {mask(fact)}" for fact in own_joint_facts]]
     if joint_facts:
-        lines += ["[함께 얽힌 일(상대 아이 이름은 가렸다)]", *[f"- {mask_names(fact, other_names)}" for fact in joint_facts]]
+        lines += ["[함께 얽힌 일(상대 아이 이름은 가렸다)]", *[f"- {mask(fact)}" for fact in joint_facts]]
     if recent_notices:
         lines += ["[최근 알림장(반복 피하기)]"]
-        lines += [f"- {mask_names(text, other_names)[:MAX_RECENT_CHARS]}" for text in recent_notices[:MAX_RECENT]]
+        lines += [f"- {mask(text)[:MAX_RECENT_CHARS]}" for text in recent_notices[:MAX_RECENT]]
     payload = {
         "child_id": child.child_id,
         "name": child.name,
@@ -374,11 +380,11 @@ def build_individual(
         "mode": mode,
         "incident": incident,
         "common_paragraph": common_paragraph,
-        "joint_facts": [mask_names(fact, other_names) for fact in joint_facts],
-        "own_joint_facts": [mask_names(fact, other_names) for fact in own_joint_facts],
-        "answers": [{"question": mask_names(item["question"], other_names), "answer": mask_names(item["answer"], other_names)} for item in answers],
+        "joint_facts": [mask(fact) for fact in joint_facts],
+        "own_joint_facts": [mask(fact) for fact in own_joint_facts],
+        "answers": [{"question": mask(item["question"]), "answer": mask(item["answer"])} for item in answers],
         "characteristics": masked_traits or None,
-        "recent_notices": [mask_names(text, other_names) for text in recent_notices[:MAX_RECENT]],
+        "recent_notices": [mask(text) for text in recent_notices[:MAX_RECENT]],
     }
     schema = schemas.INCIDENT_NOTICE_SCHEMA if incident else schemas.TEXT_SCHEMA
     return _request(AITask.INDIVIDUAL, bundle, "\n".join(lines), schema, payload)

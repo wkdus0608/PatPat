@@ -5,13 +5,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.ai import prompts, schemas
+from app.ai import observations, prompts, schemas
 from app.ai.anthropic_client import AnthropicClient, NotConfiguredAIClient
 from app.ai.factory import create_ai_client
 from app.ai.fake import FakeAIClient
 from app.ai.gateway import AIGateway
 from app.ai.lint import keep_example_emoticons, lint_notice
-from app.ai.privacy import find_names, mask_names, output_names
+from app.ai.privacy import find_names, friend_labels, mask_names, output_names
 from app.ai.prompts import BlockCtx, ChildCtx, ClassCtx
 from app.ai.types import (
     AIBadOutput, AINotConfigured, AIRateLimited, AIRefusal, AIRequest, AITask, AITruncated, AIUnavailable,
@@ -111,6 +111,25 @@ def test_output_keeps_a_name_the_model_was_sent_only_as_a_word():
     assert output_names(["소리"], "소리가 웃었다.") == ["소리"]
     assert output_names(["소리"], "악기 소리 탐색. 소리가 웃었다.") == ["소리"]
     assert output_names(["서윤"], "블록을 쌓았다.") == ["서윤"]
+
+
+def test_friend_labels_tell_two_or_more_other_children_apart_in_order():
+    # R19 (EV-51)
+    text = "다온이가 발로 찼다. 이든은 웃었다. 다온이가 울자 서윤이가 도와주었다."
+    labels = friend_labels(text, ["서윤", "이든", "다온"])
+    assert labels == {"다온": "친구", "이든": "다른 친구", "서윤": "또 다른 친구"}
+    assert mask_names(text, ["서윤", "이든", "다온"], labels=labels) == (
+        "친구가 발로 찼다. 다른 친구는 웃었다. 친구가 울자 또 다른 친구가 도와주었다.")
+    assert mask_names("이든을 불렀다", ["이든"], labels={"이든": "다른 친구"}) == "다른 친구를 불렀다"
+    assert friend_labels("다온이와 블록을 쌓았다. 악기 소리 탐색.", ["다온", "소리"]) is None  # one name, one word
+
+
+def test_labels_follow_the_teachers_choice():
+    text = "다온이가 찼다. 이든이가 도와주었다."
+    flag = {"kind": observations.FRIEND_LABELS, "child_ids": ["c1"], "status": "answered", "answer": observations.FRIEND_SAME}
+    assert observations.labels_for(text, ["다온", "이든"], [flag], "c1") is None
+    skipped = {**flag, "status": "skipped", "answer": None}
+    assert observations.labels_for(text, ["다온", "이든"], [skipped], "c1") == {"다온": "친구", "이든": "다른 친구"}
 
 
 def test_find_names_ignores_one_letter_names():

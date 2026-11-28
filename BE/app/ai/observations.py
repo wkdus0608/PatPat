@@ -4,10 +4,17 @@ import re
 from dataclasses import dataclass
 from hashlib import sha256
 
+from app.ai.privacy import friend_labels
+
 OBSERVATION_INSTRUCTION = "observation_instruction"
 INJURY_SIDE = "injury_side"
 SOURCE_CONFIRMATION_KINDS = (OBSERVATION_INSTRUCTION, INJURY_SIDE)
 SIDE_OPTIONS = ("왼쪽", "오른쪽", "양쪽")
+# R19 (EV-51): two or more other children in one child's record — ask how the notice tells them apart
+FRIEND_LABELS = "friend_labels"
+FRIEND_SPLIT = "'친구', '다른 친구'로 나눠 쓰기"
+FRIEND_SAME = "모두 '친구'로 쓰기"
+FRIEND_OPTIONS = (FRIEND_SPLIT, FRIEND_SAME)
 
 _CLAUSE_START = r"(?m)(?:^|(?<=[.!?。]))[ \t]*"
 _CLAUSE_END = r"[ \t]*(?:[.!?。]+|$)"
@@ -90,3 +97,14 @@ def confirmed_observation(text: str, flags: list[dict], child_id: str | None) ->
         extra, _ = strip_writing_requests(answers.get(OBSERVATION_INSTRUCTION, ""))
         cleaned = "\n".join(part for part in (cleaned, extra) if part)
     return cleaned, unresolved_side
+
+
+def labels_for(text: str, other_names: list[str], flags: list[dict], child_id: str) -> dict[str, str] | None:
+    """Tell two or more other children apart unless the teacher chose one word for all (R19, EV-51).
+
+    A skipped question keeps them apart too: a notice that mixes up who did what is worse than "다른 친구".
+    """
+    same = any(flag["kind"] == FRIEND_LABELS and child_id in flag["child_ids"]
+               and flag["status"] == "answered" and (flag["answer"] or "").strip() == FRIEND_SAME
+               for flag in flags)
+    return None if same else friend_labels(text, other_names)

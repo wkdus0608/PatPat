@@ -17,7 +17,7 @@ from app.ai import observations, prompts, schemas
 from app.ai.anthropic_client import NotConfiguredAIClient
 from app.ai.gateway import AIGateway
 from app.ai.lint import keep_example_emoticons, lint_notice, remove_unsourced_links
-from app.ai.privacy import mask_names, output_names
+from app.ai.privacy import mask_names, named_in, output_names
 from app.ai.prompts import BlockCtx, ChildCtx, ClassCtx
 from app.ai.types import AIError
 from app.core.errors import ApiError
@@ -69,7 +69,7 @@ def mode_and_answers(flags: list[dict], child_id: str) -> tuple[str, list[dict]]
     """Turn the teacher's answers about this child into a drafting mode and the answers worth passing on."""
     mode, answers = "normal", []
     for flag in flags:
-        if (flag["kind"] in ("area", *METADATA_LABELS, *observations.SOURCE_CONFIRMATION_KINDS)
+        if (flag["kind"] in ("area", *METADATA_LABELS, *observations.SOURCE_CONFIRMATION_KINDS, observations.FRIEND_LABELS)
                 or child_id not in flag["child_ids"] or flag["status"] != "answered"):
             continue
         answer = (flag["answer"] or "").strip()
@@ -245,7 +245,7 @@ class PipelineService:
 
     def review_context(
         self, ctx: DraftContext, *, prepare_journals: bool, previous_answers: list[dict] | None = None,
-        include_profiles: bool = False,
+        include_profiles: bool = False, ask_friend_labels: bool = False,
     ) -> dict:
         names = {child.child_id: child.name for child in ctx.present}
         blocks = [ctx.blocks[child_id] for child_id in names]
@@ -267,6 +267,15 @@ class PipelineService:
                     "child_ids": [child_id] if child_id is not None else [],
                     "question": f"{label} 메모에 있는 작성 요청과 관련해 실제로 관찰한 내용은 무엇인가요?",
                     "options": [],
+                })
+            others = named_in(cleaned, ctx.other_names(child_id)) if ask_friend_labels and child_id is not None else []
+            if len(others) >= 2:
+                local_flags.append({
+                    "kind": observations.FRIEND_LABELS,
+                    "child_ids": [child_id],
+                    "question": f"{names[child_id]}의 기록에 다른 아이가 {len(others)}명 나와요({', '.join(others)}). "
+                                "알림장에는 이름 대신 '친구'라고 써서 누가 무엇을 했는지 헷갈릴 수 있어요. 어떻게 쓸까요?",
+                    "options": list(observations.FRIEND_OPTIONS),
                 })
             if conflict is not None:
                 local_flags.append({
@@ -301,7 +310,7 @@ class PipelineService:
         self, teacher_id: str, session_id: str, *, ask_missing_areas: bool, prepare_journals: bool, manual_areas: bool,
     ) -> dict:
         ctx = self._load(teacher_id, session_id)
-        review = self.review_context(ctx, prepare_journals=prepare_journals)
+        review = self.review_context(ctx, prepare_journals=prepare_journals, ask_friend_labels=True)
         if manual_areas:
             review["manual_areas"] = True
         elif ask_missing_areas and ctx.areas_missing:
@@ -448,6 +457,7 @@ class PipelineService:
             "mode": mode, "answers": answers, "incident": incident or unresolved_side, "unresolved_side": unresolved_side,
             "joint_facts": joint_facts_for(review, child.child_id), "own_joint_facts": own_joint_facts_for(review, child.child_id),
             "common_paragraph": common_paragraph,
+            "name_labels": observations.labels_for(text, ctx.other_names(child.child_id), flags, child.child_id),
             "recent": self.notices.recent_texts(ctx.teacher_id, child.child_id, ctx.session["target_date"]),
         }
 
@@ -458,6 +468,7 @@ class PipelineService:
             common_paragraph=inputs["common_paragraph"], other_names=ctx.other_names(child.child_id),
             mode=inputs["mode"], answers=inputs["answers"], joint_facts=inputs["joint_facts"],
             own_joint_facts=inputs["own_joint_facts"], recent_notices=inputs["recent"], writing_examples=ctx.writing_examples, incident=inputs["incident"],
+            name_labels=inputs["name_labels"],
         )
         text = schemas.render_notice(
             self._call(request, ctx).data, incident=inputs["incident"], unresolved_side=inputs["unresolved_side"],

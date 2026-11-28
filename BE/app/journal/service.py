@@ -102,7 +102,7 @@ class JournalService:
         all_names = [block["child_name"] for block in roster_blocks if block["child_id"] is not None]
         other_names = [block["child_name"] for block in roster_blocks if block["child_id"] not in (None, child_id)]
 
-        def source(block: dict | None, scoped_id: str | None, names: list[str]) -> str:
+        def source(block: dict | None, scoped_id: str | None, names: list[str], labels: dict | None = None) -> str:
             if not block or not block["filled"]:
                 return ""
             # A generated summary from a peer's perspective can invert the actor.
@@ -111,14 +111,18 @@ class JournalService:
             for flag in flags:
                 applies = scoped_id in flag["child_ids"] if scoped_id is not None else not flag["child_ids"]
                 if (not applies or flag["status"] != "answered"
-                        or flag["kind"] in ("area", "place", "time_text", *observations.SOURCE_CONFIRMATION_KINDS)):
+                        or flag["kind"] in ("area", "place", "time_text", *observations.SOURCE_CONFIRMATION_KINDS,
+                                            observations.FRIEND_LABELS)):
                     continue
                 answer = flag["answer"]
                 if answer and (flag["kind"] != "incident" or answer not in ("부드럽게", "그대로")):
                     parts.append(f'교사 확인 ({flag["question"]}): {answer}')
-            return mask_names(re.sub(r"\n\s*\n", "\n", "\n".join(parts).strip()), names)
+            return mask_names(re.sub(r"\n\s*\n", "\n", "\n".join(parts).strip()), names, labels=labels)
 
-        text = "\n\n".join(part for part in (source(common, None, all_names), source(child, child_id, other_names)) if part)
+        # R19 (EV-51): the journal tells two other children apart as the notice does
+        labels = observations.labels_for(child["text"], other_names, flags, child_id) if child and child["filled"] else None
+        text = "\n\n".join(part for part in (source(common, None, all_names), source(child, child_id, other_names, labels))
+                            if part)
         return plan_rows(text, child, common, rules_hash=self.rules.rules_hash)
 
     def prepare(self, *, teacher_id: str, notice: dict, flags: list[dict]) -> dict | None:
