@@ -417,6 +417,8 @@ def build_revise(
 _JOURNAL_AREA_GUIDANCE = (
     "- content에는 계기, 교사의 지원, 관찰 사실, 확인된 지원 계획을 근거에 맞게 간결히 쓴다. "
     "incident에는 사건사고의 확인된 사실을 별도로 쓰며, content나 incident에 해당하는 내용이 없으면 해당 값은 빈 문자열이다. "
+    # R12 (EV-29): the server appends incident after content, so an incident written in both appears twice
+    "incident에 쓴 사건 사실(경위, 다친 곳, 처치, 교사의 말, 울음과 그친 일)은 content와 learning에 다시 쓰지 않는다. 서버가 incident를 content 뒤에 이어 붙인다. "
     "learning에는 선택한 관찰영역마다 근거가 있는 경우 발달적 의미를 반드시 적는다. "
     "선택한 영역이 없으면 실제 장면에서 뚜렷하게 드러난 경험만 고른다. "
     "각 항목의 areas는 영역 이름, evidence는 해당 행동이나 말이 드러나는 짧은 원문 구절, text는 본문에 들어갈 사무체 문장이다. "

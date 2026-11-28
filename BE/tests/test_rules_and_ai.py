@@ -425,3 +425,12 @@ def test_review_prompt_puts_what_happened_to_a_child_on_that_childs_side(bundle)
     block = BlockCtx("b1", "A", "블록을 쌓았다.", ("자연탐구",))
     text = prompts.build_review(bundle, cls=CLS, roster=[child], common=None, blocks=[block]).user_text
     assert "그 아이에게 일어난 일(다친 곳, 받은 처치, 들은 사과)을 모두 그 아이 쪽에 쓴다" in text
+
+
+def test_journal_prompt_keeps_incident_facts_out_of_content(bundle):
+    """R12 (EV-29): an incident written in both content and incident showed up twice in the journal."""
+    child = ChildCtx("A", "다온")
+    block = BlockCtx("b1", "A", "친구에게 손등을 물려 울었다.", ("사회관계",))
+    text = prompts.build_journal_individual(bundle, cls=CLS, child=child, text="친구에게 손등을 물려 울었다.", block=block,
+                                            common=None, incident=True).user_text
+    assert "incident에 쓴 사건 사실" in text and "content와 learning에 다시 쓰지 않는다" in text
