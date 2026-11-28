@@ -449,6 +449,15 @@ def test_review_prompt_keeps_a_mention_out_of_joint_events(bundle):
     assert "그 일은 입력을 적은 아이의 관찰로만 둔다" in text
 
 
+def test_journal_prompt_keeps_learning_within_what_was_observed(bundle):
+    """R17 (EV-31): the learning sentence widened one word read on one sign to the signs around it."""
+    child = ChildCtx("A", "다온")
+    block = BlockCtx("b1", "A", "블록을 쌓았다.", ("자연탐구",))
+    text = prompts.build_journal_individual(bundle, cls=CLS, child=child, text="블록을 쌓았다.", block=block,
+                                            common=None, incident=False).user_text
+    assert "text의 경험은 관찰에 나온 그 대상과 행동으로 쓴다" in text and "‘주변’, ‘여러’, ‘다른’ 대상으로 넓히지 않는다" in text
+
+
 def test_journal_prompt_keeps_incident_facts_out_of_content(bundle):
     """R12 (EV-29): an incident written in both content and incident showed up twice in the journal."""
     child = ChildCtx("A", "다온")
