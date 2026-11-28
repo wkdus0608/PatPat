@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -12,10 +12,11 @@ from app.children.router import private_response
 from app.core.errors import ApiError
 from app.jobs.router import JobResponse, job_response
 from app.journal import export, output, word, word_import
-from app.journal.days import editable_day, group_days, week_start
+from app.journal.days import editable_day, group_days
 from app.journal.schemas import (
-    DaysPatch, EntryPatch, JournalArchiveEntry, JournalChild, JournalDayResponse, JournalEntryResponse,
-    JournalOutput, JournalResponse, JournalTemplate, WeekPick,
+    DaysPatch, EntryPatch, JournalArchiveEntry, JournalChild, JournalDayResponse, JournalEntryResponse, JournalObservation,
+    JournalOutput, JournalResponse, JournalTemplate, StandaloneJournalCreate,
+    WeeklyAnswers, WeeklyConfirmation, WeeklyDraft, WeeklySaved,
 )
 from app.rules.loader import AREAS
 from app.schemas.common import ErrorResponse
@@ -38,15 +39,6 @@ def entry_response(entry: dict) -> JournalEntryResponse:
     return JournalEntryResponse(**{key: entry[key] for key in JournalEntryResponse.model_fields})
 
 
-def _weekly(services: Services, teacher_id: str, child_id: str, days: list[dict]) -> list[JournalDayResponse]:
-    """Mark each day with its week and whether it is one of that week's journal records."""
-    selected, picked = services.journal_store.selection(teacher_id, days, child_id)
-    return [JournalDayResponse(
-        **day, week_start=week_start(day["observed_date"]), selected=(child_id, day["observed_date"]) in selected,
-        picked_by_teacher=(child_id, week_start(day["observed_date"])) in picked,
-    ) for day in days]
-
-
 def _child(services: Services, teacher_id: str, child_id: str) -> dict:
     child = services.profile.get_child(teacher_id, child_id)
     if child is None:
@@ -59,8 +51,7 @@ def _child(services: Services, teacher_id: str, child_id: str) -> dict:
     response_model=JournalResponse,
     summary="아이의 관찰일지",
     description="아이 한 명의 관찰일지 행을 날짜순으로 돌려줍니다(공통 행이 그날의 개별 행보다 앞). 상반기·하반기 같은 기간은 from/to로 거릅니다. "
-    "알림장을 확정하면 행이 쌓이고, 만드는 중이면 status가 pending입니다. 날짜마다의 관찰은 후보이고, "
-    "days의 selected인 날(주 1~2개)이 그 주의 관찰일지입니다.",
+    "독립 관찰일지와 알림장에 연결된 행을 포함합니다. 연결 일지를 만드는 중이면 status가 pending입니다.",
 )
 def child_journal(
     child_id: str,
@@ -77,9 +68,27 @@ def child_journal(
     return JournalResponse(
         child=JournalChild(child_id=child["child_id"], name=child["name"], gender=child["gender"], birth_date=child["birth_date"]),
         items=[entry_response(row) for row in rows],
-        days=_weekly(services, teacher.teacher_id, child_id, [editable_day(entries) for entries in group_days(rows).values()]),
+        days=[JournalDayResponse(**editable_day(entries)) for entries in group_days(rows).values()],
         **output.status(services, teacher.teacher_id, child, rows, date_from, date_to),
     )
+
+
+@journal_router.post(
+    "/children/{child_id}/journal",
+    status_code=201,
+    response_model=JournalEntryResponse,
+    summary="독립 관찰일지 저장",
+)
+def create_standalone(
+    child_id: str, body: StandaloneJournalCreate, teacher: CurrentTeacher, services: ServicesDependency,
+) -> JournalEntryResponse:
+    if not body.content.strip():
+        raise ApiError(status_code=422, code="EMPTY_TEXT", message="관찰내용을 입력해 주세요.")
+    return entry_response(services.journal_store.save_standalone(
+        teacher.teacher_id, child_id, body.observed_date.isoformat(), content=body.content,
+        areas=[area for area in AREAS if area in body.areas],
+        place=(body.place or "").strip() or None, time_text=(body.time_text or "").strip() or None,
+    ))
 
 
 @journal_router.patch(
@@ -97,39 +106,37 @@ def patch_days(
         raise ApiError(status_code=422, code="VALIDATION_ERROR", message="같은 날짜를 한 번만 보내 주세요.")
     if any(not day.content.strip() for day in body.days):
         raise ApiError(status_code=422, code="EMPTY_TEXT", message="관찰내용을 입력해 주세요.")
-    return _weekly(services, teacher.teacher_id, child_id, services.journal_store.update_days(teacher.teacher_id, child_id, changes))
+    return [JournalDayResponse(**day) for day in services.journal_store.update_days(teacher.teacher_id, child_id, changes)]
 
 
-@journal_router.put(
-    "/children/{child_id}/journal/weeks/{week}",
-    response_model=list[JournalDayResponse],
-    summary="한 주의 관찰일지 기록 고르기",
-    description="관찰일지는 한 주에 1~2개만 남깁니다. week(그 주의 월요일)에 남길 날짜를 고르면 출력·보관함·Word에 그 날만 들어갑니다. "
-    "응답은 그 주의 날짜별 본문입니다.",
+@journal_router.post(
+    "/children/{child_id}/journal/draft", status_code=202, response_model=JobResponse, summary="독립 관찰일지 AI 초안",
 )
-def pick_week(child_id: str, week: date, body: WeekPick, teacher: CurrentTeacher, services: ServicesDependency) -> list[JournalDayResponse]:
-    return _set_week(services, teacher.teacher_id, child_id, week, [day.isoformat() for day in body.dates])
+def draft_standalone(
+    child_id: str, body: JournalObservation, teacher: CurrentTeacher, services: ServicesDependency, protect_text: bool = False,
+) -> JobResponse:
+    return job_response(services.journal.draft_standalone(teacher.teacher_id, child_id, body, protect_text=protect_text))
 
 
-@journal_router.delete(
-    "/children/{child_id}/journal/weeks/{week}",
-    response_model=list[JournalDayResponse],
-    summary="한 주의 관찰일지 기록을 자동 선택으로 되돌리기",
-    description="교사가 고른 날짜를 지우고 서버가 고르는 기록(가장 풍부한 관찰, 다른 영역이 더해지면 하나 더)으로 돌아갑니다.",
-)
-def reset_week(child_id: str, week: date, teacher: CurrentTeacher, services: ServicesDependency) -> list[JournalDayResponse]:
-    return _set_week(services, teacher.teacher_id, child_id, week, None)
+@journal_router.post("/children/{child_id}/journal/weekly/draft", status_code=202, response_model=JobResponse)
+def draft_week(
+    child_id: str, body: WeeklyDraft, teacher: CurrentTeacher, services: ServicesDependency,
+) -> JobResponse:
+    return job_response(services.journal.weekly.draft(teacher.teacher_id, child_id, body.week_of))
 
 
-def _set_week(services: Services, teacher_id: str, child_id: str, week: date, dates: list[str] | None) -> list[JournalDayResponse]:
-    _child(services, teacher_id, child_id)
-    if week.weekday() != 0:
-        raise ApiError(status_code=422, code="VALIDATION_ERROR", message="주는 월요일 날짜로 보내 주세요.")
-    start = week.isoformat()
-    services.journal_store.pick_week(teacher_id, child_id, start, dates)
-    end = (week + timedelta(days=6)).isoformat()
-    rows = services.journal_store.list_for_child(teacher_id, child_id, date_from=start, date_to=end)
-    return _weekly(services, teacher_id, child_id, [editable_day(entries) for entries in group_days(rows).values()])
+@journal_router.post("/children/{child_id}/journal/weekly/{job_id}/answers", status_code=202, response_model=JobResponse)
+def answer_week(
+    child_id: str, job_id: str, body: WeeklyAnswers, teacher: CurrentTeacher, services: ServicesDependency,
+) -> JobResponse:
+    return job_response(services.journal.weekly.answer(teacher.teacher_id, child_id, job_id, body.answers))
+
+
+@journal_router.post("/children/{child_id}/journal/weekly/{job_id}/confirm", response_model=WeeklySaved)
+def confirm_week(
+    child_id: str, job_id: str, body: WeeklyConfirmation, teacher: CurrentTeacher, services: ServicesDependency,
+) -> WeeklySaved:
+    return WeeklySaved(saved_dates=services.journal.weekly.confirm(teacher.teacher_id, child_id, job_id, body.entries))
 
 
 @journal_router.get(
@@ -164,8 +171,7 @@ def export_journal(
         teacher.teacher_id, child_id,
         date_from=date_from.isoformat() if date_from else None, date_to=date_to.isoformat() if date_to else None,
     )
-    selected, _ = services.journal_store.selection(teacher.teacher_id, rows, child_id)
-    ready, skipped = export.exportable(rows, selected)
+    ready, skipped = export.exportable(rows)
     body = export.as_text(child, ready) if format == "text" else export.as_tsv(ready)
     return PlainTextResponse(body, headers={"X-Skipped-Count": str(skipped), "X-Exported-Count": str(len(ready))})
 

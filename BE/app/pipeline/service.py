@@ -10,15 +10,18 @@ first call wrote. Calls for different children run in parallel; all database wri
 """
 import json
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 
 from app.ai import observations, prompts, schemas
+from app.ai.omissions import find_omissions, has_recorded_alternative
 from app.ai.anthropic_client import NotConfiguredAIClient
 from app.ai.gateway import AIGateway
-from app.ai.lint import keep_example_emoticons, lint_notice, remove_unsourced_links
+from app.ai.lint import drop_unconfirmed_time_prefix, keep_example_emoticons, lint_notice, remove_unsourced_links
 from app.ai.privacy import mask_names, named_in, output_names
 from app.ai.prompts import BlockCtx, ChildCtx, ClassCtx
+from app.ai.text_privacy import is_protected
 from app.ai.types import AIError
 from app.core.errors import ApiError
 from app.core.trace import carry
@@ -33,6 +36,22 @@ logger = logging.getLogger(__name__)
 
 EMPTY_REVIEW = {"flags": [], "joint_events": [], "incident_child_ids": []}
 METADATA_LABELS = {"place": "장소", "time_text": "시간"}
+THIN_INPUT_MAX_CHARS = 150  # 이 길이 이하의 개별 입력은 알림장에 쓸 사실이 부족하다고 본다(규칙 '역질문 정책').
+MAX_THIN_CHILDREN = 6  # 보충 질문을 받을 아이는 학급 전체에서 6명까지, 입력이 짧은 아이부터다.
+
+
+def thin_input_children(names: dict[str, str], blocks: dict[str, BlockCtx], skip: set[str],
+                        limit: int = MAX_THIN_CHILDREN) -> list[dict]:
+    """입력이 짧은 아이를 짧은 순서로 limit명까지 고른다. 입력이 없거나 이미 다른 질문이 정해진 아이(skip)는 뺀다."""
+    items = []
+    for child_id, name in names.items():
+        text = blocks[child_id].text.replace("\n", "").strip()
+        if not text or len(text) > THIN_INPUT_MAX_CHARS or child_id in skip:
+            continue
+        sentences = [part for part in re.split(r"[.!?]+", text) if part.strip()]
+        items.append({"child_id": child_id, "name": name, "chars": len(text), "single": len(sentences) <= 1})
+    items.sort(key=lambda item: item["chars"])
+    return items[:max(0, limit)]
 
 
 @dataclass
@@ -46,6 +65,7 @@ class DraftContext:
     blocks: dict[str, BlockCtx]  # child_id -> that child's block
     writing_examples: str | None
     areas_missing: list[dict] = field(default_factory=list)
+    protect_text: bool = False
 
     @property
     def all_names(self) -> list[str]:
@@ -80,6 +100,7 @@ def mode_and_answers(flags: list[dict], child_id: str) -> tuple[str, list[dict]]
                 mode = "incident_soft"
                 continue
             if answer == "그대로":
+                mode = "incident_plain"  # 예전 앱이나 API가 직접 고른 경우만. 새 질문은 더 하지 않는다.
                 continue
         answers.append({"question": flag["question"], "answer": answer})
     return mode, answers
@@ -175,6 +196,7 @@ class PipelineService:
         return DraftContext(
             teacher_id=teacher_id, session=session, cls=cls, roster=roster, absent=absent, common=common,
             blocks=child_blocks, writing_examples=examples, areas_missing=missing,
+            protect_text=input_blocks is None and is_protected(session),
         )
 
     @staticmethod
@@ -184,8 +206,9 @@ class PipelineService:
             place=block["place"], time_text=block["time_text"],
         )
 
-    def _call(self, request, ctx: DraftContext):
-        return self.ai.call(request, teacher_id=ctx.teacher_id, session_id=ctx.session["session_id"])
+    def _call(self, request, ctx: DraftContext, visible_child: str | None = None):
+        return self.ai.call(request, teacher_id=ctx.teacher_id, session_id=ctx.session["session_id"],
+                            protect_text=ctx.protect_text, visible_child=visible_child)
 
     def _ensure_ai_ready(self) -> None:
         if isinstance(self.ai.client, NotConfiguredAIClient):
@@ -211,7 +234,7 @@ class PipelineService:
     # --- generate --------------------------------------------------------------------------------------------------------------
     def start_generate(
         self, teacher_id: str, session_id: str, *, ask_missing_areas: bool = False, prepare_journals: bool = False,
-        manual_areas: bool = False,
+        manual_areas: bool = False, protect_text: bool = False,
     ) -> dict:
         session = self.sessions.require(teacher_id, session_id)
         if session["status"] not in ("writing", "failed"):
@@ -222,7 +245,7 @@ class PipelineService:
         ctx = self._load(teacher_id, session_id)
         self._check_inputs(ctx, allow_missing_areas=manual_areas or ask_missing_areas)
         self.sessions.begin_generation(
-            session_id, snapshot=json.dumps({"common": common_snapshot(ctx.common)}, ensure_ascii=False),
+            session_id, snapshot=json.dumps({"common": common_snapshot(ctx.common), "protect_text": protect_text}, ensure_ascii=False),
             rules_hash=self.rules.rules_hash, model=self.ai.model,
         )
         trace_input = {
@@ -245,8 +268,10 @@ class PipelineService:
 
     def review_context(
         self, ctx: DraftContext, *, prepare_journals: bool, previous_answers: list[dict] | None = None,
-        include_profiles: bool = False, ask_friend_labels: bool = False,
+        include_profiles: bool = False, ask_friend_labels: bool = False, ask_thin: bool = False,
+        collect_metadata: bool = False,
     ) -> dict:
+        """ask_thin이 참이면 입력이 얇은 아이와 하지 않은 일이 적힌 아이에게 사실을 더 묻게 한다(알림장 생성 경로)."""
         names = {child.child_id: child.name for child in ctx.present}
         blocks = [ctx.blocks[child_id] for child_id in names]
         if ctx.common is not None:
@@ -285,20 +310,38 @@ class PipelineService:
                     "options": list(observations.SIDE_OPTIONS),
                 })
         sources = {}
-        if prepare_journals:
+        if prepare_journals or collect_metadata:
             for block in reviewed_blocks.values():
                 missing = [key for key in METADATA_LABELS if not (getattr(block, key) or "").strip()]
                 if block.text.strip() and missing:
                     sources[block.block_id] = {
                         "block_id": block.block_id, "child_id": block.child_id, "text": block.text, "fields": missing,
                     }
+        thin, omissions, detail_rank = [], {}, {}
+        if ask_thin:
+            asked = {child_id for flag in local_flags for child_id in flag["child_ids"]}
+            for child_id in names:
+                found = [] if child_id in asked else [item for item in find_omissions(reviewed_blocks[child_id].text) if not item["has_reason"]]
+                if found:
+                    omissions[child_id] = [item["sentence"] for item in found]
+            # 하지 않은 일 질문이 먼저이고, 보충 질문은 학급 전체 6개에서 그만큼을 뺀 수만 받는다.
+            thin = thin_input_children(names, reviewed_blocks, asked | set(omissions),
+                                       limit=min(MAX_THIN_CHILDREN, schemas.MAX_DETAIL_QUESTIONS - len(omissions)))
+            by_length = lambda child_id: len(reviewed_blocks[child_id].text.replace("\n", "").strip())  # noqa: E731
+            detail_rank = {child_id: position for position, child_id in enumerate(
+                [*sorted(omissions, key=by_length), *(item["child_id"] for item in thin)])}
         review_request = prompts.build_review(
             self.rules, cls=ctx.cls, roster=ctx.present, common=reviewed_blocks.get(None),
             blocks=[reviewed_blocks[child_id] for child_id in names],
             metadata_sources=list(sources.values()), previous_answers=previous_answers, include_profiles=include_profiles,
+            thin_children=thin,
+            omissions=[{"child_id": child_id, "name": names[child_id], "sentences": sentences} for child_id, sentences in omissions.items()],
         )
         data = self._call(review_request, ctx).data
-        review = schemas.parse_review(data, set(names), allow_common=ctx.common is not None)
+        review = schemas.parse_review(data, set(names), allow_common=ctx.common is not None, detail_rank=detail_rank)
+        if omissions:
+            fallback = self._omission_questions(review["flags"], omissions, names, reviewed_blocks)
+            review["flags"] = schemas.cap_detail_questions([*fallback, *review["flags"]], detail_rank)
         review["flags"] = [*local_flags, *review["flags"]][:schemas.MAX_FLAGS]
         if confirmation_sources:
             review["confirmation_sources"] = confirmation_sources
@@ -310,7 +353,9 @@ class PipelineService:
         self, teacher_id: str, session_id: str, *, ask_missing_areas: bool, prepare_journals: bool, manual_areas: bool,
     ) -> dict:
         ctx = self._load(teacher_id, session_id)
-        review = self.review_context(ctx, prepare_journals=prepare_journals, ask_friend_labels=True)
+        review = self.review_context(
+            ctx, prepare_journals=prepare_journals, ask_thin=True, collect_metadata=manual_areas, ask_friend_labels=True,
+        )
         if manual_areas:
             review["manual_areas"] = True
         elif ask_missing_areas and ctx.areas_missing:
@@ -328,6 +373,24 @@ class PipelineService:
             return {"phase": "asking", "questions": len(review["flags"])}
         self.sessions.set_status(session_id, "drafting", **stored)
         return self._run_draft(teacher_id, session_id)
+
+    @staticmethod
+    def _omission_questions(
+        flags: list[dict], omissions: dict[str, list[str]], names: dict[str, str], blocks: dict[str | None, BlockCtx],
+    ) -> list[dict]:
+        """하지 않은 일에 대한 질문이 없으면 빠진 항목만 따로 묻는다."""
+        asked = {child_id for flag in flags if flag["kind"] == "missing_fact" for child_id in flag["child_ids"]}
+        questions = []
+        for child_id, sentences in omissions.items():
+            if child_id in asked:
+                continue
+            omitted = sentences[0].rstrip(".")
+            detail = "이유를" if has_recorded_alternative(blocks[child_id].text, omitted) else "이유와 그 시간에 한 일을"
+            questions.append({
+                "kind": "missing_fact", "child_ids": [child_id], "options": [],
+                "question": f"{names[child_id]}의 메모 ‘{omitted}’에 대해, {detail} 알려 주세요.",
+            })
+        return questions
 
     @staticmethod
     def _metadata_questions(ctx: DraftContext, data: dict, sources: dict) -> list[dict]:
@@ -386,11 +449,13 @@ class PipelineService:
             self.rules, cls=ctx.cls, common=replace(ctx.common, text=common_text), all_names=ctx.all_names,
             writing_examples=ctx.writing_examples, answers=answers,
         )
-        text = schemas.require_text(self._call(request, ctx).data, "text")
-        return mask_names(text, output_names(ctx.all_names, request.user_text))
+        text = schemas.require_text(self._call(request, ctx, visible_child="").data, "text")
+        source = "\n".join([common_text, *(item["answer"] for item in answers)])
+        return mask_names(schemas.clean_routine_notice(text, source), output_names(ctx.all_names, request.user_text))
 
     # --- answers ---------------------------------------------------------------------------------------------------------------------
-    def submit_answers(self, teacher_id: str, session_id: str, answers: list[dict], skip_remaining: bool) -> dict:
+    def submit_answers(self, teacher_id: str, session_id: str, answers: list[dict], skip_remaining: bool,
+                       *, protect_text: bool = False) -> dict:
         session = self.sessions.require(teacher_id, session_id)
         if session["status"] != "asking":
             raise ApiError(status_code=409, code="NOT_ASKING", message="지금은 질문에 답하는 단계가 아니에요.",
@@ -429,7 +494,7 @@ class PipelineService:
                            details={"flag_ids": open_ids})
         for flag_id in open_ids:
             decided[flag_id] = None
-        self.sessions.finish_review(teacher_id, session_id, decided, area_updates, metadata_updates)
+        self.sessions.finish_review(teacher_id, session_id, decided, area_updates, metadata_updates, protect_text=protect_text)
         return self.jobs.start(
             teacher_id, "draft", session_id, lambda: self._run_draft(teacher_id, session_id),
             on_error=lambda code: self.sessions.set_status(session_id, "failed", error_code=code),
@@ -452,6 +517,8 @@ class PipelineService:
         block = ctx.blocks[child.child_id]
         text, unresolved_side = observations.confirmed_observation(block.text, flags, child.child_id)
         mode, answers = mode_and_answers(flags, child.child_id)
+        if (incident or unresolved_side) and mode == "normal":
+            mode = "incident_soft"  # 사건사고로 보이면 묻지 않고 부드러운 사건사고 알림장으로 쓴다
         return {
             "child": child, "block": replace(block, text=text), "has_input": bool(text),
             "mode": mode, "answers": answers, "incident": incident or unresolved_side, "unresolved_side": unresolved_side,
@@ -470,8 +537,16 @@ class PipelineService:
             own_joint_facts=inputs["own_joint_facts"], recent_notices=inputs["recent"], writing_examples=ctx.writing_examples, incident=inputs["incident"],
             name_labels=inputs["name_labels"],
         )
+        source = "\n".join([request.payload["text"], *(item["answer"] for item in request.payload["answers"])])
         text = schemas.render_notice(
-            self._call(request, ctx).data, incident=inputs["incident"], unresolved_side=inputs["unresolved_side"],
+            self._call(request, ctx, visible_child=child.child_id).data,
+            incident=inputs["incident"], unresolved_side=inputs["unresolved_side"],
+            source=source, subject=f"⟦C:{child.child_id}⟧" if ctx.protect_text else child.name,
+        )
+        text = drop_unconfirmed_time_prefix(
+            text, source=source, child_name=child.name,
+            # a time copied from the common block is the common activity's, not this child's (R9)
+            confirmed_time=None if "time_text" in inputs["block"].inherited_meta else inputs["block"].time_text,
         )
         return mask_names(text, output_names(ctx.other_names(child.child_id), request.user_text))
 
@@ -540,7 +615,7 @@ class PipelineService:
         return {"phase": "reviewing", "drafted": drafted, "failed": failed}
 
     # --- regenerate one child ----------------------------------------------------------------------------------------------------
-    def start_regenerate_child(self, teacher_id: str, session_id: str, child_id: str) -> dict:
+    def start_regenerate_child(self, teacher_id: str, session_id: str, child_id: str, *, protect_text: bool = False) -> dict:
         session = self.sessions.require(teacher_id, session_id)
         if session["status"] not in ("reviewing", "failed"):
             raise ApiError(status_code=409, code="SESSION_BUSY", message="아직 처음 초안을 만드는 중이거나 만들기 전이에요.",
@@ -566,10 +641,13 @@ class PipelineService:
             ):
                 raise ApiError(status_code=422, code="AREAS_REQUIRED", message="관찰영역을 하나 이상 골라 주세요.",
                                details={"block_ids": missing_blocks})
-        return self.jobs.start(teacher_id, "regenerate_child", ref_id, lambda: self._run_regenerate(teacher_id, session_id, child_id))
+        return self.jobs.start(
+            teacher_id, "regenerate_child", ref_id, lambda: self._run_regenerate(teacher_id, session_id, child_id, protect_text),
+        )
 
-    def _run_regenerate(self, teacher_id: str, session_id: str, child_id: str) -> dict:
+    def _run_regenerate(self, teacher_id: str, session_id: str, child_id: str, protect_text: bool = False) -> dict:
         ctx = self._load(teacher_id, session_id)
+        ctx.protect_text = ctx.protect_text or protect_text
         session = ctx.session
         review = json.loads(session["review_json"]) if session["review_json"] else dict(EMPTY_REVIEW)
         flags = self.sessions.list_flags(session_id)
@@ -589,7 +667,7 @@ class PipelineService:
             common_paragraph = self._write_common(ctx, flags) if ctx.common else ""
             self.sessions.set_status(
                 session_id, session["status"], common_paragraph=common_paragraph,
-                snapshot=json.dumps({"common": common_snapshot(ctx.common)}, ensure_ascii=False),
+                snapshot=json.dumps({**stored, "common": common_snapshot(ctx.common), "protect_text": ctx.protect_text}, ensure_ascii=False),
             )
         child = next(item for item in ctx.roster if item.child_id == child_id)
         incident = child_id in incident_ids_of(review, flags)
@@ -599,7 +677,7 @@ class PipelineService:
         individual = self._write_individual(ctx, inputs) if inputs["has_input"] else ""
         notice = self._save_notice(ctx, inputs, individual)
         if self.journal and review.get("prepare_journals"):
-            self.journal.prepare(teacher_id=ctx.teacher_id, notice=notice, flags=flags)
+            self.journal.prepare(teacher_id=ctx.teacher_id, notice=notice, flags=flags, protect_text=ctx.protect_text)
         if session["status"] == "failed":
             self.sessions.set_status(session_id, "reviewing", error_code=None)
         return {"notice_id": notice["notice_id"], "version": notice["version"]}

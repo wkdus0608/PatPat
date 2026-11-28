@@ -5,11 +5,15 @@ import re
 from app.ai import observations, prompts, schemas
 from app.ai.anthropic_client import NotConfiguredAIClient
 from app.ai.gateway import AIGateway
+from app.ai.lint import drop_unconfirmed_time_prefix
 from app.ai.privacy import mask_names, output_names
 from app.ai.prompts import BlockCtx, ChildCtx, ClassCtx
+from app.ai.text_privacy import is_protected
 from app.ai.types import AIError
 from app.core.errors import ApiError
+from app.journal.schemas import JournalObservation
 from app.journal.store import JournalStore
+from app.journal.weekly import WeeklyJournal
 from app.jobs.runner import JobRunner
 from app.notices.store import NoticeStore
 from app.profile.store import ProfileStore
@@ -39,24 +43,20 @@ def plan_rows(
         return {"block_id": block["block_id"], "block_kind": kind, "text": body, "areas": areas, "place": place,
                 "time_text": time_text, "source_hash": paragraph_hash(f"{rules_hash}\n{body}")}
 
-    def own_place_time():
-        return ((child_block["place"] or (common_block or {}).get("place")),
-                (child_block["time_text"] or (common_block or {}).get("time_text")))
-
     if common_filled and child_filled:
-        place, time_text = own_place_time()
+        place, time_text = child_block["place"], child_block["time_text"]
         if len(paragraphs) >= 2:
             return [
                 spec(common_block, "common", paragraphs[0], common_block["areas"], common_block["place"], common_block["time_text"]),
                 spec(child_block, "individual", "\n\n".join(paragraphs[1:]), child_block["areas"], place, time_text),
             ]
         # the teacher merged the shared paragraph into the child's text: one row, with both blocks' areas
-        return [spec(child_block, "individual", text, _union_areas(common_block["areas"], child_block["areas"]), place, time_text)]
+        return [spec(child_block, "individual", text, _union_areas(common_block["areas"], child_block["areas"]),
+                     place or common_block["place"], time_text or common_block["time_text"])]
     if common_filled:
         return [spec(common_block, "common", text, common_block["areas"], common_block["place"], common_block["time_text"])]
     if child_filled:
-        place, time_text = own_place_time()
-        return [spec(child_block, "individual", text, child_block["areas"], place, time_text)]
+        return [spec(child_block, "individual", text, child_block["areas"], child_block["place"], child_block["time_text"])]
     return []
 
 
@@ -79,7 +79,49 @@ class JournalService:
         self.profile = profile
         self.jobs = jobs
         self.ai = ai
+        self.weekly = WeeklyJournal(rules, store, profile, jobs, ai)
         jobs.register_recovery("journal", lambda job: self.store.fail_all_pending_for_notice(job["ref_id"], "SERVER_RESTART"))
+
+    def draft_standalone(self, teacher_id: str, child_id: str, observation: JournalObservation, *, protect_text: bool = False) -> dict:
+        child = self.profile.get_child(teacher_id, child_id)
+        if child is None or not child["is_active"]:
+            raise ApiError(status_code=404, code="NOT_FOUND", message="명단에서 아동을 찾을 수 없어요.")
+        source, has_request = observations.strip_writing_requests(observation.content)
+        if has_request:
+            raise ApiError(status_code=422, code="OBSERVATION_REVIEW_REQUIRED", message="작성 요청을 빼고 직접 관찰한 내용을 입력해 주세요.")
+        if not source:
+            raise ApiError(status_code=422, code="EMPTY_TEXT", message="관찰내용을 입력해 주세요.")
+        source, unresolved_side = observations.confirmed_observation(source, [], child_id)
+        if unresolved_side:
+            raise ApiError(status_code=422, code="OBSERVATION_REVIEW_REQUIRED", message="부상 부위를 확인한 뒤 관찰내용을 고쳐 주세요.")
+        if isinstance(self.ai.client, NotConfiguredAIClient):
+            raise ApiError(status_code=503, code="AI_NOT_CONFIGURED", message="AI 연결을 확인하거나 관찰일지를 직접 작성해 주세요.")
+        details = self.profile.get_details(child_id)
+        rooms = self.profile.list_classrooms(teacher_id)
+        default = rooms[0] if rooms else None
+        room = next((room for room in rooms if room["classroom_id"] == details["classroom_id"]), default)
+        age_label = room["age_label"] if room else ""
+        cls = ClassCtx(age_label=age_label, band=age_band_from_label(age_label))
+        other_names = self.profile.other_child_names(teacher_id, child_id)
+        block = BlockCtx(
+            block_id=child_id, child_id=child_id, text=mask_names(source, other_names, replacement="또래"),
+            areas=tuple(area for area in AREAS if area in observation.areas),
+            place=(observation.place or "").strip() or None,
+            time_text=(observation.time_text or "").strip() or None,
+        )
+        request = prompts.build_journal_individual(
+            self.rules, cls=cls, child=ChildCtx(child_id=child_id, name=child["name"]), text=block.text,
+            block=block, common=None, incident=None, from_inputs=True,
+        )
+
+        def write() -> dict:
+            result = self.ai.call(request, teacher_id=teacher_id, protect_text=protect_text, visible_child=child_id)
+            subject = f"⟦C:{child_id}⟧" if protect_text else child["name"]
+            content = schemas.render_journal(result.data, block.text, block.areas, subject=subject)
+            content = drop_unconfirmed_time_prefix(content, source=block.text, confirmed_time=block.time_text)
+            return {"content": mask_names(content, other_names, replacement="또래")}
+
+        return self.jobs.start(teacher_id, "standalone_journal_draft", child_id, write)
 
     # --- planning ------------------------------------------------------------------------------------------------------
     def _specs(self, notice: dict, notice_text: str) -> list[dict]:
@@ -125,15 +167,16 @@ class JournalService:
                             if part)
         return plan_rows(text, child, common, rules_hash=self.rules.rules_hash)
 
-    def prepare(self, *, teacher_id: str, notice: dict, flags: list[dict]) -> dict | None:
+    def prepare(self, *, teacher_id: str, notice: dict, flags: list[dict], protect_text: bool = False) -> dict | None:
         specs = self._input_specs(notice, flags)
         entry_ids = self.store.sync_rows(teacher_id=teacher_id, notice=notice, specs=specs, from_inputs=True)
         if not entry_ids:
             return None
-        return self._start(teacher_id, notice, entry_ids, {spec["block_id"]: spec["text"] for spec in specs}, notice["version"])
+        return self._start(teacher_id, notice, entry_ids, {spec["block_id"]: spec["text"] for spec in specs},
+                           notice["version"], protect_text=protect_text)
 
     # --- on confirm ----------------------------------------------------------------------------------------------------------
-    def on_confirm(self, teacher_id: str, notice: dict) -> dict | None:
+    def on_confirm(self, teacher_id: str, notice: dict, *, protect_text: bool = False) -> dict | None:
         if self.store.has_input_rows(notice["notice_id"]):
             return None
         source = self.notices.recording_source(notice["notice_id"])
@@ -141,9 +184,10 @@ class JournalService:
         entry_ids = self.store.sync_rows(teacher_id=teacher_id, notice=notice, specs=specs)
         if not entry_ids:
             return None
-        return self._start(teacher_id, notice, entry_ids, {spec["block_id"]: spec["text"] for spec in specs}, notice["version"])
+        return self._start(teacher_id, notice, entry_ids, {spec["block_id"]: spec["text"] for spec in specs},
+                           notice["version"], protect_text=protect_text)
 
-    def refresh_from_notice(self, teacher_id: str, notice: dict) -> dict | None:
+    def refresh_from_notice(self, teacher_id: str, notice: dict, *, protect_text: bool = False) -> dict | None:
         specs = self._specs(notice, notice["edited_text"])
         if not specs:
             return None
@@ -153,7 +197,10 @@ class JournalService:
             cls, child, other_names = self._writing_context(teacher_id, notice)
             rows, reused = [], 0
             for spec in specs:
-                content, shared = self._write_row(teacher_id, notice, spec, spec["text"], cls, child, other_names)
+                content, shared = self._write_row(
+                    teacher_id, notice, spec, spec["text"], cls, child, other_names,
+                    protect_text=self._protect_notice(teacher_id, notice, protect_text),
+                )
                 rows.append({**spec, "content": content})
                 reused += int(shared)
             self.store.apply_notice_refresh(notice, rows, expected_edits)
@@ -161,16 +208,25 @@ class JournalService:
 
         return self.jobs.start(teacher_id, "journal_refresh", notice["notice_id"], refresh)
 
-    def _start(self, teacher_id: str, notice: dict, entry_ids: list[str], texts: dict[str, str], source_version: int) -> dict:
+    def _protect_notice(self, teacher_id: str, notice: dict, requested: bool = False) -> bool:
+        return not self.notices.recording_source(notice["notice_id"]) and (
+            requested or is_protected(self.sessions.require(teacher_id, notice["session_id"]))
+        )
+
+    def _start(self, teacher_id: str, notice: dict, entry_ids: list[str], texts: dict[str, str], source_version: int,
+               *, protect_text: bool = False) -> dict:
+        private = self._protect_notice(teacher_id, notice, protect_text)
         return self.jobs.start(
             teacher_id, "journal", notice["notice_id"],
-            lambda: self._generate(teacher_id, notice, entry_ids, texts, source_version),
+            lambda: self._generate(teacher_id, notice, entry_ids, texts, source_version, protect_text=private),
             on_error=lambda code: self.store.fail_all_pending_for_notice(notice["notice_id"], code, source_version),
         )
 
     # --- regenerate one row --------------------------------------------------------------------------------------------------------
     def regenerate_entry(self, teacher_id: str, entry_id: str) -> dict:
         entry = self.store.require(teacher_id, entry_id)
+        if entry["notice_id"] is None:
+            raise ApiError(status_code=409, code="NO_LINKED_NOTICE", message="독립 관찰일지는 본문을 직접 수정해 주세요.")
         if entry["notice_withdrawn"]:
             raise ApiError(status_code=409, code="NOT_CONFIRMED", message="알림장을 다시 확정한 뒤 관찰일지를 만들 수 있어요.")
         if entry["status"] == "pending":
@@ -211,6 +267,7 @@ class JournalService:
 
     def _write_row(
         self, teacher_id: str, notice: dict, row: dict, body: str, cls: ClassCtx, child: ChildCtx, other_names: list[str],
+        *, protect_text: bool,
     ) -> tuple[str, bool]:
         common = row["block_kind"] == "common"
         block = BlockCtx(
@@ -230,11 +287,16 @@ class JournalService:
                 self.rules, cls=cls, child=child, text=body, block=block, common=None,
                 incident=notice["incident"], from_inputs=from_inputs,
             )
-        result = self.ai.call(request, teacher_id=teacher_id, session_id=notice["session_id"])
-        names = output_names(other_names, request.user_text)
-        return mask_names(schemas.render_journal(result.data, body, block.areas), names), False
+        result = self.ai.call(request, teacher_id=teacher_id, session_id=notice["session_id"],
+                              protect_text=protect_text, visible_child="" if common else child.child_id)
+        subject = "" if common else f"⟦C:{child.child_id}⟧" if protect_text else child.name
+        written = schemas.render_journal(result.data, body, block.areas, subject=subject)
+        if not common:
+            written = drop_unconfirmed_time_prefix(written, source=body, confirmed_time=block.time_text)
+        return mask_names(written, output_names(other_names, request.user_text)), False
 
-    def _generate(self, teacher_id: str, notice: dict, entry_ids: list[str], texts: dict[str, str], source_version: int) -> dict:
+    def _generate(self, teacher_id: str, notice: dict, entry_ids: list[str], texts: dict[str, str], source_version: int,
+                  *, protect_text: bool) -> dict:
         cls, child, other_names = self._writing_context(teacher_id, notice)
         generated, reused, failed, first_error = 0, 0, [], None
         for entry_id in entry_ids:
@@ -243,7 +305,7 @@ class JournalService:
                 continue  # changed by the teacher while the job was waiting
             try:
                 content, shared = self._write_row(
-                    teacher_id, notice, entry, texts[entry["block_id"]], cls, child, other_names,
+                    teacher_id, notice, entry, texts[entry["block_id"]], cls, child, other_names, protect_text=protect_text,
                 )
                 reused += int(shared)
                 generated += int(not shared)

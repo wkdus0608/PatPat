@@ -23,12 +23,10 @@ def _combined_day(entries: list[dict]) -> dict:
     return {**day, "place": ", ".join(day["places"]), "time_text": ", ".join(day["times"])}
 
 
-def exportable(entries: list[dict], selected: set[tuple[str, str]]) -> tuple[list[dict], int]:
-    """Rows of the weekly records to hand out, and how many wanted ones are not ready yet (being written or failed)."""
+def exportable(entries: list[dict]) -> tuple[list[dict], int]:
+    """Rows to hand out, and how many wanted ones are not ready yet (still being written or failed)."""
     ready, skipped = [], 0
-    for key, group in group_days(entries).items():
-        if key not in selected:
-            continue
+    for group in group_days(entries).values():
         if group[0]["day_content"] is not None:
             ready.append(_combined_day(group))
         else:

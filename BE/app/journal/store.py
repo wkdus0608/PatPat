@@ -1,31 +1,47 @@
-"""Observation-journal rows. They are created when a notice is confirmed and kept per child and per day.
-
-Each day is a candidate; one or two days a week are the journal's records (see app.journal.days).
+"""Observation-journal rows, kept per child and per day.
 
 A row is a copy of one paragraph's worth of the day: the shared (common) paragraph and the child's own
 paragraph are separate rows, as in the 관찰일지 forms the teachers paste into. Rows the teacher edited are
 never overwritten by a later re-confirm; they are only marked outdated.
 """
+import hashlib
 import json
 
+from app.ai import observations
 from app.core.database import Database
 from app.core.errors import ApiError
 from app.core.timeutil import new_id, now_iso
-from app.journal.days import WEEKLY_LIMIT, day_text, editable_day, group_days, select_weeks, week_range, week_start
+from app.journal.days import day_text, editable_day, group_days
+from app.journal.interpretation import split_interpretation
+from app.rules.loader import AREAS, age_band_from_label
+
+NO_INDIVIDUAL_NOTE = "개별 관찰 없음(반 공통 활동만 기록함)."
+_DAY_ORDER = "(e.notice_id IS NULL), (e.block_kind='individual'), e.created_at, e.rowid"
 
 EditVersions = tuple[int, tuple[tuple[str, int], ...]]
 
 _SELECT = (
-    "SELECT e.*, c.name AS child_name, n.version AS notice_version, n.status AS notice_status, "
-    "n.withdrawn AS notice_withdrawn, d.content AS day_content, d.version AS day_version, room.name AS classroom_name "
-    "FROM journal_entries e JOIN children c ON c.child_id = e.child_id JOIN notices n ON n.notice_id = e.notice_id "
-    "LEFT JOIN writing_sessions s ON s.session_id=n.session_id LEFT JOIN classrooms room ON room.classroom_id=s.classroom_id "
+    "SELECT e.*, c.name AS child_name, COALESCE(n.version, 0) AS notice_version, "
+    "COALESCE(n.status, '완료') AS notice_status, COALESCE(n.withdrawn, 0) AS notice_withdrawn, "
+    "d.content AS day_content, d.version AS day_version, room.name AS classroom_name "
+    "FROM journal_entries e JOIN children c ON c.child_id = e.child_id LEFT JOIN notices n ON n.notice_id = e.notice_id "
+    "LEFT JOIN writing_sessions s ON s.session_id=n.session_id "
+    "LEFT JOIN classrooms room ON room.classroom_id=COALESCE(e.classroom_id, s.classroom_id) "
     "LEFT JOIN journal_day_edits d ON d.teacher_id=e.teacher_id AND d.child_id=e.child_id AND d.observed_date=e.observed_date"
 )
 
 
 def entry_not_found() -> ApiError:
     return ApiError(status_code=404, code="NOT_FOUND", message="관찰일지 행을 찾을 수 없습니다.")
+
+
+def weekly_evidence_hash(text: str) -> str:
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()
+
+
+def _shared_value(entries: list[dict], key: str) -> str | None:
+    values = {entry[key] for entry in entries}
+    return next(iter(values)) if len(values) == 1 else None
 
 
 class JournalStore:
@@ -40,7 +56,25 @@ class JournalStore:
         data["included"] = bool(data["included"])
         data["is_draft"] = bool(data["from_inputs"] and data["notice_status"] != "완료")
         data["outdated"] = not data["from_inputs"] and data["source_notice_version"] < data["notice_version"]
+        if data["notice_id"] is None:
+            # A day edit that includes linked observations applies only while linked rows are visible.
+            data.update(day_content=None, day_version=None)
         return data
+
+    @staticmethod
+    def _present(entries: list[dict]) -> list[dict]:
+        """개별 관찰이 없는 아이(알림장에 반 공통 행만 있음)의 일지에는 아이 개인의 경험처럼 읽히는 해석 문장을 빼고
+        개별 관찰이 없다고 적는다. 저장된 글은 그대로 두고 보여 줄 때만 바꾸며, 교사가 고친 글은 건드리지 않는다."""
+        kinds: dict[str, set[str]] = {}
+        for entry in entries:
+            kinds.setdefault(entry["notice_id"], set()).add(entry["block_kind"])
+        shown = []
+        for entry in entries:
+            if entry["block_kind"] == "common" and kinds[entry["notice_id"]] == {"common"} and entry["status"] == "ready" and entry["content"]:
+                observed, _ = split_interpretation(entry["content"])
+                entry = {**entry, "content": f"{observed.rstrip()}\n{NO_INDIVIDUAL_NOTE}"}
+            shown.append(entry)
+        return shown
 
     def get(self, teacher_id: str, entry_id: str) -> dict | None:
         with self.database.connect() as connection:
@@ -56,7 +90,7 @@ class JournalStore:
     def list_for_child(
         self, teacher_id: str, child_id: str, *, date_from: str | None = None, date_to: str | None = None
     ) -> list[dict]:
-        clauses, values = ["e.teacher_id=?", "e.child_id=?", "n.withdrawn=0"], [teacher_id, child_id]
+        clauses, values = ["e.teacher_id=?", "e.child_id=?", "COALESCE(n.withdrawn, 0)=0"], [teacher_id, child_id]
         if date_from:
             clauses.append("e.observed_date>=?")
             values.append(date_from)
@@ -66,88 +100,30 @@ class JournalStore:
         with self.database.connect() as connection:
             rows = connection.execute(
                 _SELECT + " WHERE " + " AND ".join(clauses)
-                + " ORDER BY e.observed_date, (e.block_kind='individual'), e.created_at, e.rowid",
+                + " ORDER BY e.observed_date, " + _DAY_ORDER,
                 values,
             ).fetchall()
-        return [self._entry(row) for row in rows]
+        return self._present([self._entry(row) for row in rows])
 
     def archive(self, teacher_id: str) -> list[dict]:
         with self.database.connect() as connection:
             rows = connection.execute(
-                _SELECT + " WHERE e.teacher_id=? AND n.withdrawn=0 AND n.status='완료' AND e.included=1 "
-                "ORDER BY e.observed_date, c.rowid, (e.block_kind='individual'), e.created_at, e.rowid",
+                _SELECT + " WHERE e.teacher_id=? AND COALESCE(n.withdrawn, 0)=0 "
+                "AND COALESCE(n.status, '완료')='완료' AND e.included=1 "
+                "ORDER BY e.observed_date, c.rowid, " + _DAY_ORDER,
                 (teacher_id,),
             ).fetchall()
-            entries = [self._entry(row) for row in rows]
-            selected, _ = self._selection(connection, teacher_id, entries)
-        groups = group_days(entries)
-        days = [day_text(group) for key, group in groups.items() if key in selected]
+        days = [day_text(entries) for entries in group_days(self._present([self._entry(row) for row in rows])).values()]
         return [day for day in days if day["content"].strip()]
-
-    # --- weekly records ------------------------------------------------------------------------------------------
-    def _selection(self, connection, teacher_id: str, entries: list[dict], child_id: str | None = None):
-        """(child_id, date) days kept as the journal's weekly records, and the (child_id, week) the teacher picked.
-
-        The whole week is read even when `entries` is cut by a period, so a period never changes a week's pick.
-        """
-        dates = [entry["observed_date"] for entry in entries]
-        if not dates:
-            return set(), set()
-        first, last = week_range(min(dates), max(dates))
-        clauses, values = ["e.teacher_id=?", "n.withdrawn=0", "e.observed_date BETWEEN ? AND ?"], [teacher_id, first, last]
-        pick_clauses, pick_values = ["teacher_id=?", "week_start BETWEEN ? AND ?"], [teacher_id, first, last]
-        if child_id is not None:
-            clauses.append("e.child_id=?")
-            values.append(child_id)
-            pick_clauses.append("child_id=?")
-            pick_values.append(child_id)
-        rows = connection.execute(_SELECT + " WHERE " + " AND ".join(clauses), values).fetchall()
-        picks = {
-            (row["child_id"], row["week_start"]): json.loads(row["dates"]) for row in connection.execute(
-                "SELECT child_id, week_start, dates FROM journal_week_picks WHERE " + " AND ".join(pick_clauses), pick_values,
-            )
-        }
-        return select_weeks(group_days([self._entry(row) for row in rows]), picks), set(picks)
-
-    def selection(self, teacher_id: str, entries: list[dict], child_id: str | None = None):
-        with self.database.connect() as connection:
-            return self._selection(connection, teacher_id, entries, child_id)
-
-    def pick_week(self, teacher_id: str, child_id: str, start: str, dates: list[str] | None) -> None:
-        """The teacher's one or two days for a week; None goes back to the server's pick."""
-        with self.database.connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            if dates is None:
-                connection.execute("DELETE FROM journal_week_picks WHERE teacher_id=? AND child_id=? AND week_start=?",
-                                   (teacher_id, child_id, start))
-                return
-            if not 1 <= len(set(dates)) <= WEEKLY_LIMIT or len(set(dates)) != len(dates):
-                raise ApiError(status_code=422, code="VALIDATION_ERROR",
-                               message=f"한 주에 서로 다른 날짜를 1~{WEEKLY_LIMIT}개 골라 주세요.")
-            if any(week_start(day) != start for day in dates):
-                raise ApiError(status_code=422, code="VALIDATION_ERROR", message="고른 날짜가 그 주에 있지 않아요.")
-            rows = connection.execute(
-                _SELECT + " WHERE e.teacher_id=? AND e.child_id=? AND n.withdrawn=0 AND e.observed_date BETWEEN ? AND ?",
-                (teacher_id, child_id, *week_range(start, start)),
-            ).fetchall()
-            candidates = {observed_date for _, observed_date in group_days([self._entry(row) for row in rows])}
-            if not set(dates) <= candidates:
-                raise ApiError(status_code=409, code="VERSION_CONFLICT",
-                               message="고른 날짜의 확정된 관찰이 바뀌었어요. 화면을 다시 불러와 주세요.")
-            connection.execute(
-                "INSERT INTO journal_week_picks (teacher_id, child_id, week_start, dates) VALUES (?,?,?,?) "
-                "ON CONFLICT (teacher_id, child_id, week_start) DO UPDATE SET dates=excluded.dates",
-                (teacher_id, child_id, start, json.dumps(sorted(dates))),
-            )
 
     def update_days(self, teacher_id: str, child_id: str, changes: dict[str, tuple[str, str]]) -> list[dict]:
         saved = []
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
-                _SELECT + " WHERE e.teacher_id=? AND e.child_id=? AND n.withdrawn=0 "
+                _SELECT + " WHERE e.teacher_id=? AND e.child_id=? AND COALESCE(n.withdrawn, 0)=0 "
                 "AND e.observed_date BETWEEN ? AND ? "
-                "ORDER BY e.observed_date, (e.block_kind='individual'), e.created_at, e.rowid",
+                "ORDER BY e.observed_date, " + _DAY_ORDER,
                 (teacher_id, child_id, min(changes), max(changes)),
             ).fetchall()
             groups = group_days([self._entry(row) for row in rows])
@@ -161,14 +137,26 @@ class JournalStore:
                     if not day["editable"] or expected_revision != day["revision"]:
                         raise ApiError(status_code=409, code="VERSION_CONFLICT",
                                        message=f"{observed_date}의 내용이 바뀌었어요. 수정 화면을 다시 열어 주세요.")
-                    version = day["edit_version"] + 1
-                    connection.execute(
-                        "INSERT INTO journal_day_edits (teacher_id, child_id, observed_date, content, version) VALUES (?,?,?,?,?) "
-                        "ON CONFLICT (teacher_id, child_id, observed_date) DO UPDATE "
-                        "SET content=excluded.content, version=excluded.version",
-                        (teacher_id, child_id, observed_date, content, version),
-                    )
-                    entries[0].update(day_content=content, day_version=version)
+                    first = entries[0]
+                    if first["notice_id"] is None:
+                        connection.execute(
+                            "UPDATE journal_entries SET content=?, status='edited', version=version+1, updated_at=? "
+                            "WHERE entry_id=?", (content, now_iso(), first["entry_id"]),
+                        )
+                        connection.execute(
+                            "DELETE FROM journal_day_edits WHERE teacher_id=? AND child_id=? AND observed_date=?",
+                            (teacher_id, child_id, observed_date),
+                        )
+                        first.update(content=content, version=first["version"] + 1)
+                    else:
+                        version = day["edit_version"] + 1
+                        connection.execute(
+                            "INSERT INTO journal_day_edits (teacher_id, child_id, observed_date, content, version) VALUES (?,?,?,?,?) "
+                            "ON CONFLICT (teacher_id, child_id, observed_date) DO UPDATE "
+                            "SET content=excluded.content, version=excluded.version",
+                            (teacher_id, child_id, observed_date, content, version),
+                        )
+                        first.update(day_content=content, day_version=version)
                     day = editable_day(entries)
                 saved.append(day)
         return saved
@@ -185,6 +173,179 @@ class JournalStore:
         return row["content"] if row else None
 
     # --- writing -------------------------------------------------------------------------------------------------------
+    def weekly_sources(self, teacher_id: str, child_id: str, start: str, end: str) -> list[dict]:
+        sources = []
+        seen = set()
+
+        def add(block: dict, flags: list[dict], observed_date: str, age_label: str | None) -> None:
+            owner = block["child_id"]
+            text, _ = observations.confirmed_observation(block["text"], flags, owner)
+            parts = [text.strip()]
+            for flag in flags:
+                if (flag["status"] == "answered" and (flag["child_ids"] == [owner] if owner else not flag["child_ids"])
+                        and flag["kind"] not in ("area", "recording_scope", "place", "time_text",
+                                                 *observations.SOURCE_CONFIRMATION_KINDS)):
+                    answer, _ = observations.strip_writing_requests(flag["answer"] or "")
+                    if answer and not (flag["kind"] == "incident" and answer in ("부드럽게", "그대로")):
+                        parts.append(f"교사 확인 ({flag['question']}): {answer}")
+            lines = []
+            for part in parts:
+                for line in part.splitlines():
+                    key = observed_date, owner, line.strip()
+                    if key[2] and key not in seen:
+                        seen.add(key)
+                        lines.append(line.strip())
+            if lines:
+                sources.append({
+                    "date": observed_date, "text": "\n".join(lines), "scope": "individual" if owner else "common",
+                    "age_band": age_band_from_label(age_label), "place": block.get("place"), "time_text": block.get("time_text"),
+                })
+
+        with self.database.connect() as connection:
+            connection.execute("BEGIN")
+            sessions = connection.execute(
+                "SELECT s.session_id, s.target_date, r.age_label, a.payload FROM writing_sessions s "
+                "JOIN input_blocks b ON b.session_id=s.session_id AND b.child_id=? AND b.absent=0 "
+                "JOIN classrooms r USING(classroom_id) "
+                "LEFT JOIN notices n ON n.session_id=s.session_id AND n.child_id=b.child_id "
+                "LEFT JOIN notice_recording_sources a USING(notice_id) "
+                "WHERE s.teacher_id=? AND s.target_date BETWEEN ? AND ? ORDER BY s.target_date, s.rowid",
+                (child_id, teacher_id, start, end),
+            ).fetchall()
+            for session in sessions:
+                observed_date, age = session["target_date"], session["age_label"]
+                blocks = connection.execute(
+                    "SELECT child_id, text, place, time_text FROM input_blocks WHERE session_id=? "
+                    "AND (child_id=? OR child_id IS NULL) ORDER BY child_id IS NOT NULL",
+                    (session["session_id"], child_id),
+                ).fetchall()
+                flags = [dict(flag, child_ids=json.loads(flag["child_ids"])) for flag in connection.execute(
+                    "SELECT * FROM review_flags WHERE session_id=? AND status='answered' ORDER BY seq", (session["session_id"],),
+                )]
+                for block in blocks:
+                    add(dict(block), flags, observed_date, age)
+                if session["payload"]:
+                    audio = json.loads(session["payload"])
+                    for block in audio["blocks"]:
+                        if block["child_id"] in (None, child_id):
+                            add(block, audio["flags"], observed_date, age)
+            for note in connection.execute(
+                "SELECT q.child_id, q.note_date, q.text, r.age_label FROM quick_notes q "
+                "LEFT JOIN child_profiles p USING(child_id) LEFT JOIN classrooms r USING(classroom_id) "
+                "WHERE q.teacher_id=? AND q.child_id=? AND q.note_date BETWEEN ? AND ? AND q.imported_session_id IS NULL "
+                "ORDER BY q.note_date, q.rowid", (teacher_id, child_id, start, end),
+            ):
+                add(dict(note), [], note["note_date"], note["age_label"])
+        return sorted(sources, key=lambda source: source["date"])
+
+    def weekly_saved_evidence(self, teacher_id: str, child_id: str, start: str, end: str) -> set[tuple[str, str]]:
+        with self.database.connect() as connection:
+            return {(row["observed_date"], row["evidence_hash"]) for row in connection.execute(
+                "SELECT observed_date, evidence_hash FROM weekly_journal_saves WHERE teacher_id=? AND child_id=? "
+                "AND observed_date BETWEEN ? AND ?", (teacher_id, child_id, start, end),
+            )}
+
+    def save_weekly(self, teacher_id: str, child_id: str, job_id: str, days: dict[str, list[dict]]) -> list[str]:
+        """Save an approved batch atomically and make exact retries idempotent."""
+        stamp = now_iso()
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            child = connection.execute(
+                "SELECT p.classroom_id FROM children c LEFT JOIN child_profiles p ON p.child_id=c.child_id "
+                "WHERE c.teacher_id=? AND c.child_id=? AND c.is_active=1", (teacher_id, child_id),
+            ).fetchone()
+            if child is None:
+                raise ApiError(status_code=404, code="NOT_FOUND", message="명단에서 아동을 찾을 수 없어요.")
+            for observed_date, items in days.items():
+                key = (teacher_id, child_id, observed_date)
+                pending = []
+                for entry in items:
+                    evidence_hash = weekly_evidence_hash(entry["evidence"])
+                    content_hash = hashlib.sha256(entry["content"].encode("utf-8")).hexdigest()
+                    saved = connection.execute(
+                        "SELECT job_id, selected_index, content_hash FROM weekly_journal_saves "
+                        "WHERE teacher_id=? AND child_id=? AND observed_date=? AND evidence_hash=?", (*key, evidence_hash),
+                    ).fetchone()
+                    if saved is not None:
+                        if tuple(saved) == (job_id, entry["index"], content_hash):
+                            continue
+                        raise ApiError(status_code=409, code="WEEKLY_JOURNAL_ALREADY_SAVED",
+                                       message=f"{observed_date}의 이 장면을 이미 저장했어요. 목록에서 수정할 수 있어요.")
+                    pending.append(entry)
+                    connection.execute(
+                        "INSERT INTO weekly_journal_saves(teacher_id, child_id, observed_date, job_id, selected_index, "
+                        "evidence_hash, content_hash) VALUES (?,?,?,?,?,?,?)",
+                        (*key, job_id, entry["index"], evidence_hash, content_hash),
+                    )
+                if not pending:
+                    continue
+                content = "\n\n".join(entry["content"] for entry in pending)
+                areas = {entry["area"] for entry in pending}
+                existing = connection.execute(
+                    "SELECT entry_id, areas FROM journal_entries "
+                    "WHERE teacher_id=? AND child_id=? AND observed_date=? AND notice_id IS NULL", key,
+                ).fetchone()
+                if existing:
+                    areas.update(json.loads(existing["areas"]))
+                    connection.execute(
+                        "UPDATE journal_entries SET content=content || char(10) || char(10) || ?, "
+                        "areas=?, version=version+1, updated_at=? WHERE entry_id=?",
+                        (content, json.dumps([area for area in AREAS if area in areas], ensure_ascii=False),
+                         stamp, existing["entry_id"]),
+                    )
+                else:
+                    connection.execute(
+                        "INSERT INTO journal_entries(entry_id, teacher_id, child_id, observed_date, classroom_id, block_kind, "
+                        "place, time_text, areas, content, status, source_notice_version, created_at, updated_at) "
+                        "VALUES (?,?,?,?,?,'individual',?,?,?,?,'ready',0,?,?)",
+                        (new_id(), *key, child["classroom_id"], _shared_value(pending, "place"), _shared_value(pending, "time_text"),
+                         json.dumps([area for area in AREAS if area in areas], ensure_ascii=False), content, stamp, stamp),
+                    )
+                self._append_day_edit(connection, key, content)
+        return list(days)
+
+    @staticmethod
+    def _append_day_edit(connection, key: tuple[str, str, str], content: str) -> None:
+        # A combined day edit replaces its source rows when rendered. Keep the new observation visible there too.
+        connection.execute(
+            "UPDATE journal_day_edits SET content=content || char(10) || char(10) || ?, version=version+1 "
+            "WHERE teacher_id=? AND child_id=? AND observed_date=?", (content, *key),
+        )
+
+    def save_standalone(
+        self, teacher_id: str, child_id: str, observed_date: str, *,
+        content: str, areas: list[str], place: str | None, time_text: str | None,
+    ) -> dict:
+        key = (teacher_id, child_id, observed_date)
+        stamp, entry_id = now_iso(), new_id()
+        encoded_areas = json.dumps(areas, ensure_ascii=False)
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            child = connection.execute(
+                "SELECT p.classroom_id FROM children c LEFT JOIN child_profiles p ON p.child_id=c.child_id "
+                "WHERE c.teacher_id=? AND c.child_id=? AND c.is_active=1", (teacher_id, child_id),
+            ).fetchone()
+            if child is None:
+                raise ApiError(status_code=404, code="NOT_FOUND", message="명단에서 아동을 찾을 수 없어요.")
+            existing = connection.execute(
+                _SELECT + " WHERE e.teacher_id=? AND e.child_id=? AND e.observed_date=? AND e.notice_id IS NULL", key,
+            ).fetchone()
+            if existing:
+                if (existing["content"], existing["areas"], existing["place"], existing["time_text"]) == (
+                    content, encoded_areas, place, time_text,
+                ):
+                    return self._entry(existing)
+                raise ApiError(status_code=409, code="JOURNAL_ALREADY_EXISTS",
+                               message="이 아동의 독립 관찰일지가 이미 있어요. 목록의 수정하기를 이용해 주세요.")
+            connection.execute(
+                "INSERT INTO journal_entries(entry_id, teacher_id, child_id, observed_date, classroom_id, block_kind, "
+                "place, time_text, areas, content, status, source_notice_version, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,'individual',?,?,?,?,'ready',0,?,?)",
+                (entry_id, *key, child["classroom_id"], place, time_text, encoded_areas, content, stamp, stamp),
+            )
+            self._append_day_edit(connection, key, content)
+            return self._entry(connection.execute(_SELECT + " WHERE e.entry_id=?", (entry_id,)).fetchone())
+
     def has_input_rows(self, notice_id: str) -> bool:
         with self.database.connect() as connection:
             return connection.execute(
@@ -241,9 +402,11 @@ class JournalStore:
                 f"DELETE FROM journal_entries WHERE teacher_id=? AND notice_id=? AND block_id NOT IN ({placeholders})",
                 (teacher_id, notice_id, *block_ids),
             )
+            day = (teacher_id, notice["child_id"], notice["target_date"])
             connection.execute(
-                "DELETE FROM journal_day_edits WHERE teacher_id=? AND child_id=? AND observed_date=?",
-                (teacher_id, notice["child_id"], notice["target_date"]),
+                "DELETE FROM journal_day_edits WHERE teacher_id=? AND child_id=? AND observed_date=? "
+                "AND NOT EXISTS (SELECT 1 FROM journal_entries "
+                "WHERE teacher_id=? AND child_id=? AND observed_date=? AND notice_id IS NULL)", (*day, *day),
             )
 
     def sync_rows(self, *, teacher_id: str, notice: dict, specs: list[dict], from_inputs: bool = False) -> list[str]:
@@ -348,8 +511,8 @@ class JournalStore:
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT e.* FROM journal_entries e JOIN notices n ON n.notice_id=e.notice_id "
-                "WHERE e.teacher_id=? AND e.entry_id=? AND n.withdrawn=0", (teacher_id, entry_id)
+                "SELECT e.* FROM journal_entries e LEFT JOIN notices n ON n.notice_id=e.notice_id "
+                "WHERE e.teacher_id=? AND e.entry_id=? AND COALESCE(n.withdrawn, 0)=0", (teacher_id, entry_id)
             ).fetchone()
             if row is None:
                 raise entry_not_found()

@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -11,8 +11,8 @@ class JournalEntryResponse(BaseModel):
 
     entry_id: str
     child_id: str
-    session_id: str
-    notice_id: str
+    session_id: str | None
+    notice_id: str | None
     block_kind: Literal["common", "individual"] = Field(description="common은 반 전체에 같은 행, individual은 그 아이만의 행")
     observed_date: str = Field(description="관찰일")
     place: str | None = Field(description="관찰장소")
@@ -50,15 +50,6 @@ class JournalDayResponse(JournalDayText):
     edit_version: int
     revision: str
     editable: bool
-    week_start: str = Field(description="그 주의 월요일")
-    selected: bool = Field(description="true이면 그 주의 관찰일지 기록(주 1~2개). 출력·보관함·Word에는 이 날만 들어갑니다.")
-    picked_by_teacher: bool = Field(description="교사가 그 주의 기록을 직접 골랐으면 true, 서버가 고른 것이면 false")
-
-
-class WeekPick(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    dates: list[date] = Field(min_length=1, max_length=2, description="그 주에 관찰일지로 남길 날짜 1~2개")
 
 
 class JournalArchiveEntry(JournalDayText):
@@ -71,7 +62,7 @@ class JournalResponse(BaseModel):
 
     child: JournalChild = Field(description="관찰일지 문서 머리(이름, 성별, 생년월일)")
     items: list[JournalEntryResponse]
-    days: list[JournalDayResponse] = Field(description="확정된 관찰을 날짜별로 모은 본문. selected인 날이 그 주의 관찰일지다.")
+    days: list[JournalDayResponse] = Field(description="확정된 관찰을 날짜별로 모은 본문")
     output_revision: str | None = None
     output_stale: bool = False
 
@@ -85,6 +76,19 @@ class JournalOutput(BaseModel):
 
 class JournalTemplate(BaseModel):
     filename: str | None
+
+
+class JournalObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=10000)
+    place: str | None = Field(default=None, max_length=100)
+    time_text: str | None = Field(default=None, max_length=100)
+    areas: list[AreaName] = Field(default_factory=list, max_length=5)
+
+
+class StandaloneJournalCreate(JournalObservation):
+    observed_date: date
 
 
 class DayEdit(BaseModel):
@@ -112,3 +116,25 @@ class EntryPatch(BaseModel):
     time_text: str | None = Field(default=None, max_length=100)
     areas: list[AreaName] | None = None
     included: bool | None = None
+
+
+class WeeklyDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    week_of: date
+
+
+class WeeklyAnswers(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answers: dict[int, Annotated[str, Field(max_length=500)]] = Field(min_length=1, max_length=3)
+
+
+class WeeklyConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entries: dict[int, Annotated[str, Field(max_length=3000)]] = Field(min_length=1, max_length=23)
+
+
+class WeeklySaved(BaseModel):
+    saved_dates: list[str]

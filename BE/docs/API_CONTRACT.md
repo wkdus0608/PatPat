@@ -142,17 +142,34 @@ erDiagram
 
 서버의 `PATPAT_STT_URL`에 전사 API 주소를 설정하고, 공급자가 요구하면 `PATPAT_STT_API_KEY`와 `PATPAT_STT_MODEL`을 함께 설정한다. 서버는 원음을 multipart의 `file`로 보내고 응답의 `text`를 사용한다. 설정 우선순위와 실패 응답은 [전사 계약](TRANSCRIPTIONS.md)을 따른다.
 
-앱에서 관찰영역은 초안 요청 전 교사가 확인한다. `POST /api/v2/sessions/{session_id}/generate?manual_areas=true&prepare_journals=true`는 영역을 비워 두어도 작성에 필요한 맥락과 장소·시간을 검토하며, 영역을 추천하거나 역질문으로 묻지 않는다. 같은 세션에서 아이별 초안을 다시 만들 때도 교사가 확인한 영역을 사용한다.
+앱에서 알림장 관찰영역 선택 단계는 없다. 텍스트는 `POST /api/v2/sessions/{session_id}/generate?manual_areas=true`, 녹음은 `POST /api/v2/sessions/{session_id}/recording-drafts`의 `prepare_journals: false`로 알림장 초안을 만든다. `POST /api/v2/notices/{notice_id}/confirm?sync_journal=false`는 일지 생성 없이 알림장을 확정한다. 기존 클라이언트의 연결 일지 계약은 아래와 같이 지원한다.
 
-사건사고 알림장 초안은 `text` 안에서 일상 단락과 `특이사항` 구역을 구분한다. 확인되지 않은 항목은 `부위 확인 필요`, `좌우 확인 필요`, `처치 확인 필요`로 표시한다. 교사가 초안에서 표시를 수정할 수 있고, 확인 문구는 관찰일지의 사실 근거에서 제외한다.
+### 주간 관찰일지
+
+- `POST /api/v2/children/{child_id}/journal/weekly/draft`에 `week_of`를 보내면 아동과 날짜가 속한 주(월요일~일요일)로 생성 작업을 시작한다. 주간 작성 세션의 메모, 아동별 빠른 메모, 반영된 녹음의 관찰·교사 확인을 입력으로 쓰며 외부 모델에는 호출별 가명을 사용한다. 공통 맥락에서 그 아동이 직접 한 행동이 확인된 경우만 개별 관찰로 사용한다.
+- `GET /api/v2/jobs/{job_id}`의 결과는 `week_start`, `week_end`, `source_dates`(근거가 있는 날짜 수), `entries`(실제 관찰일 `date`, `area`, `content`, 원문 근거 `evidence`, 기저장 여부 `saved`)와 `questions`를 반환한다. 근거가 없거나 맞는 장면이 없으면 빈 배열이다.
+- `POST /api/v2/children/{child_id}/journal/weekly/{job_id}/answers`에 `answers`(질문 배열 번호 → 교사 답변)를 보내면 답한 장면만 추가로 판단한 작업을 반환한다. 답하지 않은 장면은 보류한다.
+- `POST /api/v2/children/{child_id}/journal/weekly/{job_id}/confirm`에 `entries`(저장할 초안의 배열 번호 → 검토·수정한 본문)를 보내면 날짜별로 원자적으로 저장한다. 동일 요청을 다시 보내도 중복 저장하지 않는다. 다음 작성에서 같은 날의 새 장면도 추가할 수 있다. 저장 결과는 기존 조회·보관함·Word 출력에 즉시 반영한다.
+
+### 기존 연결·독립 일지 계약
+
+사건사고 알림장 초안은 `text` 안에서 일상 단락과 `특이사항` 구역을 구분한다. 확인되지 않은 항목은 `부위 확인 필요`, `좌우 확인 필요`, `처치 확인 필요`로 표시한다. 처치가 확인되면 처치한 사람이 불명확해도 처치 확인 표시를 붙이지 않는다. 보호자용 특이사항에서 상대 아이의 부상 상세 정보는 생략한다. 교사가 초안에서 표시를 수정할 수 있고, 확인 문구는 관찰일지의 사실 근거에서 제외한다.
+
+개별 관찰 행의 장소와 시간 칸에는 아동별 입력에서 확인된 값만 기록한다. 물건을 건넨 행동만 확인되면 관찰일지에 함께 놀이하거나 물건을 주고받았다는 해석을 추가하지 않는다. 메모의 정정 사항은 확인된 값으로 쓰고, 교사의 정정을 아이의 행동이나 발화로 기록하지 않는다. 짧은 알림장 초안은 확인된 행동과 안내로 쓴다.
 
 V2 검토 질문의 `kind`는 같은 부상의 좌우가 충돌하면 `injury_side`, 관찰 메모에서 명시적인 작성 요청을 찾으면 `observation_instruction`이다. 두 질문은 기존 답변·건너뛰기 흐름을 사용한다. 작성 요청을 포함한 입력이 검토 이후 새로 바뀌면 다시 쓰기는 `OBSERVATION_REVIEW_REQUIRED`로 종료한다.
 
 확정을 취소한 알림장의 본문이 직전 확정문과 다르면 상세 응답의 `needs_journal_update_choice`가 true다. `POST /api/v2/notices/{notice_id}/confirm`에는 `update_journal`로 교사의 선택을 보낸다. false이면 관찰일지 본문을 유지하고, true이면 새 확정문으로 해당 아동·날짜의 본문을 다시 작성한다. 새 본문을 작성하는 데 성공하면 직접 수정한 날짜별 본문도 교체된다.
 
-교사가 날짜별로 이어진 본문을 편집할 수 있도록 `GET /api/v2/children/{child_id}/journal`의 `days`는 확정된 관찰을 아이와 날짜별로 모아 돌려준다. `PATCH /api/v2/children/{child_id}/journal`은 수정한 날짜의 `observed_date`, `content`, `expected_revision`을 받아 한 번에 저장한다. 날짜별 수정문은 원본 관찰 행과 별도로 보관하므로 장소·시간·영역과 알림장 근거를 유지한다. 저장한 수정문은 텍스트 출력과 `GET /api/v2/journal/archive`의 날짜별 보관함에 반영된다. 보관함은 확정 취소된 기록을 제외하고 명단에서 비활성화한 아이의 과거 기록을 포함한다.
+교사가 날짜별로 이어진 본문을 편집할 수 있도록 `GET /api/v2/children/{child_id}/journal`의 `days`는 확정된 관찰을 아이와 날짜별로 모아 돌려준다. `PATCH /api/v2/children/{child_id}/journal`은 수정한 날짜의 `observed_date`, `content`, `expected_revision`을 받아 한 번에 저장한다. 연결 일지가 포함된 날짜의 수정문은 원본 행과 별도로 보관한다. 독립 행만 표시된 날짜는 해당 행의 본문을 수정한다. 수정문은 텍스트 출력과 `GET /api/v2/journal/archive`의 날짜별 보관함에 반영된다. 같은 날짜의 알림장 확정을 취소하면 연결 일지를 숨기고 독립 기록은 계속 표시한다. 보관함에는 비활성 아동의 과거 기록도 포함된다.
+
+`POST /api/v2/children/{child_id}/journal`은 관찰일(`observed_date`), 확인한 본문(`content`), 선택 항목(`areas`, `place`, `time_text`)으로 독립 관찰일지를 저장한다. 활성 아동의 날짜별 독립 기록은 한 건이며, 같은 요청을 다시 보내면 저장된 행을 돌려준다. 다른 본문을 이미 쓰인 날짜에 저장하려면 기존 일지를 수정한다. 응답의 `session_id`와 `notice_id`는 독립 기록에서 null이다.
+
+`POST /api/v2/children/{child_id}/journal/draft`는 관찰 메모(`content`)와 같은 선택 항목을 받아 초안 작업을 시작한다. 완료된 작업의 `result.content`가 초안이며, 일지 저장은 교사가 확인한 본문을 위 저장 경로에 제출할 때 이뤄진다.
 
 ### 관찰일지 텍스트·Word 출력
+
+앱은 `GET /api/v2/sessions/text-privacy`로 지원 여부를 확인하고, 텍스트 생성에 `protect_text=true`를 사용한다. 작성 앱은 입력 본문의 명단 이름을 아동 참조 표기로 바꿔 전송한다. 외부 모델 요청에는 매 호출 새로 정한 가명과 임시 ID를 쓴다. 앱은 초안·보관함·Word에서 본문의 아동 참조를 명단과 연결한다. 계정 인증 및 기존 명단은 서비스 내부에서 사용한다.
 
 - `GET|POST|DELETE /api/v2/teacher/journal-template`은 인증된 교사의 공통 Word 양식 하나를 조회·등록 또는 교체·제거한다. `POST ?filename=...`의 본문에 최대 5 MiB의 파일 바이트를 보낸다. 기존 `PUT` multipart의 `file`도 지원한다. 일반 `.docx`는 그대로 저장한다. `.doc`, `.dotx`, `.dot`, `.docm`, `.dotm`, `.rtf`, `.odt`, `.ott`, Word `.xml`, `.fodt`는 서버의 LibreOffice Writer로 변환하며 `.word`는 내부 형식이 지원되면 받는다. 서버의 `PATH`에서 `soffice`를 찾고, `PATPAT_WORD_CONVERTER`로 실행 파일을 지정할 수 있다.
 - `POST /api/v2/children/{child_id}/journal/output`은 `from`·`to`로 고른 기간의 텍스트 미리보기, `revision`, 양식 등록 여부를 반환한다. 같은 기간과 `revision`으로 `POST /api/v2/children/{child_id}/journal/output/word`를 호출하면 `.docx`를 생성하거나 기존 파일을 돌려준다. 같은 경로의 `GET`은 저장된 파일을 내려준다.
@@ -161,7 +178,7 @@ V2 검토 질문의 `kind`는 같은 부상의 좌우가 충돌하면 `injury_si
 
 ## 문서 적용 범위와 남은 구현
 
-현재 v2 앱은 알림장 작성과 연결 관찰일지의 조회·편집·출력을 제공한다. 알림장 없이 작성하는 관찰일지와 문장별 근거 ID는 별도 구현 과제다. AC4의 특이사항 분리는 알림장에, AC6은 후속 로컬 전사·가명 처리 설계에 적용한다.
+현재 v2는 알림장 작성, 연결·독립 관찰일지의 저장·조회·편집·출력을 제공한다. 문장별 근거 ID는 별도 구현 과제다. AC4의 특이사항 분리는 알림장에, AC6은 후속 로컬 전사·가명 처리 설계에 적용한다.
 
 기능별 상세: [명단](CHILDREN.md), [녹음](RECORDINGS.md), [전사](TRANSCRIPTIONS.md), [작성/수정/확정](WRITING.md). 실행은 [README](../../README.md)를 따른다. OpenAPI는 앱에서 직접 생성하므로 별도 JSON 사본을 저장하지 않는다.
 

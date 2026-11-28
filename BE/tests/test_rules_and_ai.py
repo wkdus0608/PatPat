@@ -167,8 +167,8 @@ def test_parse_review_keeps_valid_flags_in_priority_order():
         "incident_child_ids": ["A", "Z"],
     }
     parsed = schemas.parse_review(data, valid)
-    assert [flag["kind"] for flag in parsed["flags"]] == ["incident", "ambiguous"]
-    assert parsed["flags"][0]["child_ids"] == ["A"]
+    # 사건사고 질문은 버리고 그 아이들을 사건사고로만 옮긴다(부드러운 사건사고 알림장이 기본이다).
+    assert [flag["kind"] for flag in parsed["flags"]] == ["ambiguous"]
     assert len(parsed["joint_events"]) == 1 and parsed["incident_child_ids"] == ["A"]
 
 
@@ -182,6 +182,13 @@ def test_parse_review_keeps_every_split_fact_of_a_child():
     ]}]}
     parsed = schemas.parse_review(data, {"A", "B"})
     assert parsed["joint_events"][0]["facts"] == {"A": "친구의 팔을 묾", "B": "친구에게 팔을 물림 차가운 수건을 대 줌"}
+
+
+def test_review_keeps_questions_about_observed_movements_with_the_word_softly():
+    question = "붓을 부드럽게 쓸 때 아이가 어떤 손동작을 보였나요?"
+    fact = {"kind": "missing_fact", "child_ids": ["A"], "question": question, "options": []}
+    result = schemas.parse_review({"flags": [fact]}, {"A"})
+    assert result["flags"] == [fact] and result["incident_child_ids"] == []
 
 
 def test_parse_review_caps_flags_at_ten():
@@ -222,6 +229,7 @@ def test_every_task_shares_one_byte_identical_system_block(bundle):
         prompts.build_journal_individual(bundle, cls=CLS, child=child, text="개별", block=block, common=common, incident=False),
         prompts.build_areas(bundle, text="낙엽"),
         prompts.build_recording_observations(bundle, transcripts={"r1": "다온이가 낙엽을 주웠어요."}, roster=[child]),
+        prompts.build_weekly_journal(bundle, child_id=child.child_id, sources=[]),
         prompts.build_journal_word_layout(bundle, layout=[{"text": "관찰내용:"}], instructions="관찰내용만 채워 주세요."),
     ]
     assert len({request.system_text for request in requests}) == 1
@@ -297,10 +305,10 @@ def _review_request(bundle, blocks):
     return prompts.build_review(bundle, cls=CLS, roster=roster, common=None, blocks=block_ctx)
 
 
-def test_fake_review_flags_incidents_and_hides_the_other_childs_name(bundle):
+def test_fake_review_marks_incidents_without_asking_and_hides_the_other_childs_name(bundle):
     fake = FakeAIClient()
     result = fake.complete(_review_request(bundle, [("A", "이든", "서윤을 밀침"), ("B", "서윤", "넘어져서 울음"), ("C", "지안", "블록 쌓기")]))
-    assert [flag["kind"] for flag in result.data["flags"]] == ["incident"]
+    assert result.data["flags"] == []  # 보호자 안내용으로 쓸지 묻지 않는다
     assert result.data["incident_child_ids"] == ["A", "B"]
     facts = {item["child_id"]: item["fact"] for item in result.data["joint_events"][0]["facts"]}
     assert "서윤" not in facts["A"] and "친구" in facts["A"]

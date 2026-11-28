@@ -1,4 +1,5 @@
 import { ApiError, createRequest, type Teacher } from './client';
+import { hasNameToken, textNames, type RosterName } from './textNames';
 import type { TeacherDocumentKind } from '../roster/teacherDocuments';
 import type { WordTemplateUpload } from '../writing/wordTemplate';
 
@@ -47,7 +48,7 @@ export interface Job {
   job_id: string;
   status: 'queued' | 'running' | 'completed' | 'failed';
   error_code: string | null;
-  result: { failed?: { child_id: string; error_code: string }[] } | null;
+  result: (Partial<WeeklyJournalDraft> & { content?: string; failed?: { child_id: string; error_code: string }[] }) | null;
 }
 
 export interface NoticeSummary {
@@ -62,6 +63,7 @@ export interface NoticeSummary {
 
 export interface Notice extends NoticeSummary {
   text: string;
+  from_recording?: boolean;
   warnings: { code: string; word: string }[];
   needs_journal_update_choice: boolean;
 }
@@ -110,6 +112,32 @@ export interface RecordingDraftState {
   run: RecordingRun | null;
 }
 
+export interface WeeklyJournalEvidence {
+  date: string;
+  evidence: string;
+  place: string | null;
+  time_text: string | null;
+}
+
+export interface WeeklyJournalEntry extends WeeklyJournalEvidence {
+  area: Area;
+  content: string;
+  saved: boolean;
+  teacher_answer?: string;
+}
+
+export interface WeeklyJournalQuestion extends WeeklyJournalEvidence {
+  question: string;
+}
+
+export interface WeeklyJournalDraft {
+  week_start: string;
+  week_end: string;
+  source_dates: number;
+  entries: WeeklyJournalEntry[];
+  questions: WeeklyJournalQuestion[];
+}
+
 export interface JournalEntry {
   entry_id: string;
   observed_date: string;
@@ -136,11 +164,6 @@ export interface JournalDay extends JournalDayText {
   edit_version: number;
   revision: string;
   editable: boolean;
-  /** Monday of the day's week. */
-  week_start: string;
-  /** One of the week's one or two journal records; only these are output, archived and put in Word. */
-  selected: boolean;
-  picked_by_teacher: boolean;
 }
 
 export interface JournalArchiveEntry extends JournalDayText {
@@ -159,6 +182,8 @@ export interface Journal {
 }
 export type JournalOutput = { text: string; revision: string; can_export_word: boolean };
 export type JournalEdit = Pick<JournalEntry, 'content' | 'place' | 'time_text'>;
+export type JournalObservation = JournalEdit & { areas: Area[] };
+export type JournalCreate = JournalObservation & { observed_date: string };
 
 const id = encodeURIComponent;
 const recordingDraftPath = (sessionId: string, runId?: string) =>
@@ -170,13 +195,65 @@ function journalQuery(range?: DateRange, text = false) {
   return parts.length ? '?' + parts.join('&') : '';
 }
 
-export function createV2Api(baseUrl: string, token: string | null, unauthorized?: (error: unknown) => void) {
+export function createV2Api(baseUrl: string, token: string | null, unauthorized?: (error: unknown) => void,
+  roster?: () => Promise<RosterName[]>,
+) {
   const request = createRequest(baseUrl, '/api/v2');
+  let loading: Promise<ReturnType<typeof textNames>> | null = null;
+  async function names() {
+    if (!roster) return textNames([]);
+    loading ??= roster().then(textNames).finally(() => { loading = null; });
+    return loading;
+  }
+  let privacyCheck: Promise<void> | null = null;
+  function verifyPrivacy(): Promise<void> {
+    if (!roster) return Promise.resolve();
+    privacyCheck ??= send<{ supported: boolean }>('/sessions/text-privacy').then(result => {
+      if (result.supported !== true) throw new Error('텍스트 가명 처리를 지원하는 서버가 필요해요.');
+    }).catch(error => {
+      privacyCheck = null;
+      if (error instanceof ApiError && error.status === 404) {
+        throw new ApiError(0, 'TEXT_PRIVACY_UNAVAILABLE', '서버 업데이트 후 가명 처리로 작성할 수 있어요.');
+      }
+      throw error;
+    });
+    return privacyCheck;
+  }
+  function transform<T>(value: T, convert: (text: string) => string): T {
+    if (typeof value === 'string') return convert(value) as T;
+    if (Array.isArray(value)) return value.map(item => transform(item, convert)) as T;
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, transform(item, convert)])) as T;
+    }
+    return value;
+  }
+  async function protect<T>(value: T, owner?: string | null, enabled = true): Promise<T> {
+    if (!roster || !enabled) return value;
+    const [, codec] = await Promise.all([verifyPrivacy(), names()]);
+    return transform(value, text => codec.encode(text, owner));
+  }
+  async function protectFields<T extends { text?: string; content?: string; place?: string | null; time_text?: string | null }>(
+    value: T, owner?: string | null, enabled = true,
+  ): Promise<T> {
+    if (!roster || !enabled) return value;
+    const [, codec] = await Promise.all([verifyPrivacy(), names()]);
+    const result = { ...value };
+    for (const field of ['text', 'content', 'place', 'time_text'] as const) {
+      const text = value[field];
+      if (typeof text === 'string') result[field] = codec.encode(text, owner);
+    }
+    return result;
+  }
+  const privateQuery = roster ? '?protect_text=true' : '';
+
   async function send<T>(
     path: string, method = 'GET', body?: unknown, responseType?: 'text' | 'arrayBuffer', timeoutMs?: number,
   ): Promise<T> {
     try {
-      return await request(path, token, method, body, responseType, undefined, timeoutMs) as T;
+      const value = await request(path, token, method, body, responseType, undefined, timeoutMs) as T;
+      if (!roster || responseType === 'arrayBuffer' || !hasNameToken(JSON.stringify(value) ?? '')) return value;
+      const codec = await names();
+      return transform(value, codec.restore);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) unauthorized?.(error);
       throw error;
@@ -213,13 +290,16 @@ export function createV2Api(baseUrl: string, token: string | null, unauthorized?
     openSession: (target_date: string, classroom_id?: string) =>
       send<WritingSession>('/sessions', 'POST', { target_date, classroom_id }),
     session: (sessionId: string) => send<WritingSession>('/sessions/' + id(sessionId)),
-    saveBlock: (sessionId: string, blockId: string, edit: Partial<BlockEdit>) =>
-      send<Block>('/sessions/' + id(sessionId) + '/blocks/' + id(blockId), 'PATCH', edit),
-    generate: (sessionId: string) =>
-      send<Job>('/sessions/' + id(sessionId) + '/generate?manual_areas=true&prepare_journals=true', 'POST'),
+    saveBlock: async (sessionId: string, blockId: string, edit: Partial<BlockEdit>, owner?: string | null, protectedText = true) =>
+      send<Block>('/sessions/' + id(sessionId) + '/blocks/' + id(blockId), 'PATCH', await protectFields(edit, owner, protectedText)),
+    generate: async (sessionId: string) => {
+      await verifyPrivacy();
+      return send<Job>('/sessions/' + id(sessionId) + '/generate?manual_areas=true' +
+        (roster ? '&protect_text=true' : ''), 'POST');
+    },
     recordingDraft: (sessionId: string) => send<RecordingDraftState>(recordingDraftPath(sessionId)),
     startRecordingDraft: (sessionId: string, recording_ids: string[], child_ids?: string[]) =>
-      send<RecordingDraftState>(recordingDraftPath(sessionId), 'POST', { recording_ids, child_ids }),
+      send<RecordingDraftState>(recordingDraftPath(sessionId), 'POST', { recording_ids, child_ids, prepare_journals: false }),
     resolveTranscriptions: (sessionId: string, runId: string, action: 'retry' | 'exclude') =>
       send<RecordingDraftState>(recordingDraftPath(sessionId, runId) + '/transcriptions/' + action, 'POST'),
     answerRecordingDraft: (sessionId: string, runId: string, answers: Record<string, string | null>) =>
@@ -228,41 +308,70 @@ export function createV2Api(baseUrl: string, token: string | null, unauthorized?
       send<RecordingDraftState>(recordingDraftPath(sessionId, runId) + '/children/' + id(childId) + '/apply', 'POST'),
     dismissRecordingDraft: (sessionId: string, runId: string) =>
       send<RecordingDraftState>(recordingDraftPath(sessionId, runId), 'DELETE'),
-    answer: (sessionId: string, answers: ReviewAnswer[]) =>
-      send<Job>('/sessions/' + id(sessionId) + '/answers', 'POST', { answers }),
+    answer: async (sessionId: string, answers: ReviewAnswer[]) => {
+      await verifyPrivacy();
+      return send<Job>('/sessions/' + id(sessionId) + '/answers' + privateQuery, 'POST', {
+        answers: await Promise.all(answers.map(async answer =>
+          'answer' in answer ? { ...answer, answer: await protect(answer.answer) } : answer)),
+      });
+    },
     reopen: (sessionId: string) => send<WritingSession>('/sessions/' + id(sessionId) + '/reopen', 'POST'),
-    regenerateNotice: (sessionId: string, childId: string) =>
-      send<Job>('/sessions/' + id(sessionId) + '/children/' + id(childId) + '/regenerate', 'POST'),
+    regenerateNotice: async (sessionId: string, childId: string) => {
+      await verifyPrivacy();
+      return send<Job>('/sessions/' + id(sessionId) + '/children/' + id(childId) + '/regenerate' + privateQuery, 'POST');
+    },
     job: (jobId: string) => send<Job>('/jobs/' + id(jobId)),
     notice: (noticeId: string) => send<Notice>('/notices/' + id(noticeId)),
-    saveNotice: (noticeId: string, edited_text: string, expected_version: number) =>
-      send<Notice>('/notices/' + id(noticeId), 'PATCH', { edited_text, expected_version }),
-    confirmNotice: (noticeId: string, expected_version: number, update_journal?: boolean) =>
-      send<{ notice: Notice; journal_job: Job | null }>('/notices/' + id(noticeId) + '/confirm', 'POST', { expected_version, update_journal }),
+    saveNotice: async (noticeId: string, edited_text: string, expected_version: number, owner?: string, protectedText = true) =>
+      send<Notice>('/notices/' + id(noticeId), 'PATCH', { edited_text: await protect(edited_text, owner, protectedText), expected_version }),
+    confirmNotice: async (noticeId: string, expected_version: number) => {
+      await verifyPrivacy();
+      return send<{ notice: Notice; journal_job: Job | null }>('/notices/' + id(noticeId) + '/confirm?sync_journal=false' +
+        (roster ? '&protect_text=true' : ''), 'POST', { expected_version });
+    },
     unconfirmNotice: (noticeId: string, expected_version: number) =>
       send<Notice>('/notices/' + id(noticeId) + '/unconfirm', 'POST', { expected_version }),
-    requestRevision: (noticeId: string, instruction: string, base_version: number) =>
-      send<NoticeRevision>('/notices/' + id(noticeId) + '/revisions', 'POST', { instruction, base_version }),
+    requestRevision: async (noticeId: string, instruction: string, base_version: number, owner?: string, protectedText = true) =>
+      send<NoticeRevision>('/notices/' + id(noticeId) + '/revisions' + (protectedText ? privateQuery : ''), 'POST',
+        { instruction: await protect(instruction, owner, protectedText), base_version }),
     revision: (noticeId: string, revisionId: string) =>
       send<NoticeRevision>('/notices/' + id(noticeId) + '/revisions/' + id(revisionId)),
     adoptRevision: (noticeId: string, revisionId: string, expected_version: number) =>
       send<Notice>('/notices/' + id(noticeId) + '/revisions/' + id(revisionId) + '/adopt', 'POST', { expected_version }),
     journal: (childId: string, range?: DateRange) => send<Journal>('/children/' + id(childId) + '/journal' + journalQuery(range)),
-    saveJournalDays: (childId: string, days: JournalDayEdit[]) =>
-      send<JournalDay[]>('/children/' + id(childId) + '/journal', 'PATCH', { days }),
-    pickJournalWeek: (childId: string, weekStart: string, dates: string[]) =>
-      send<JournalDay[]>('/children/' + id(childId) + '/journal/weeks/' + id(weekStart), 'PUT', { dates }),
-    resetJournalWeek: (childId: string, weekStart: string) =>
-      send<JournalDay[]>('/children/' + id(childId) + '/journal/weeks/' + id(weekStart), 'DELETE'),
+    draftWeeklyJournal: async (childId: string, week_of: string) => {
+      await verifyPrivacy();
+      return send<Job>('/children/' + id(childId) + '/journal/weekly/draft', 'POST', { week_of });
+    },
+    answerWeeklyJournal: async (childId: string, jobId: string, answers: Record<number, string>) =>
+      send<Job>('/children/' + id(childId) + '/journal/weekly/' + id(jobId) + '/answers', 'POST', {
+        answers: Object.fromEntries(await Promise.all(Object.entries(answers).map(async ([index, answer]) =>
+          [index, await protect(answer, childId)]))),
+      }),
+    confirmWeeklyJournal: async (childId: string, jobId: string, entries: Record<number, string>) =>
+      send<{ saved_dates: string[] }>('/children/' + id(childId) + '/journal/weekly/' + id(jobId) + '/confirm', 'POST', {
+        entries: Object.fromEntries(await Promise.all(Object.entries(entries).map(async ([index, content]) =>
+          [index, await protect(content, childId)]))),
+      }),
+    draftStandaloneJournal: async (childId: string, observation: JournalObservation) =>
+      send<Job>('/children/' + id(childId) + '/journal/draft' + privateQuery, 'POST', await protectFields(observation, childId)),
+    createJournal: async (childId: string, entry: JournalCreate) =>
+      send<JournalEntry>('/children/' + id(childId) + '/journal', 'POST', await protectFields(entry, childId)),
+    saveJournalDays: async (childId: string, days: JournalDayEdit[]) =>
+      send<JournalDay[]>('/children/' + id(childId) + '/journal', 'PATCH', { days: await Promise.all(days.map(async day =>
+        ({ ...day, content: await protect(day.content, childId) }))) }),
     journalArchive: () => send<JournalArchiveEntry[]>('/journal/archive'),
     journalText: (childId: string, range?: DateRange) =>
       send<string>('/children/' + id(childId) + '/journal/export' + journalQuery(range, true), 'GET', undefined, 'text'),
     journalOutput: (childId: string, range: DateRange) =>
       send<JournalOutput>('/children/' + id(childId) + '/journal/output' + journalQuery(range), 'POST'),
-    journalWord: (childId: string, range: DateRange, revision: string) => {
+    journalWord: async (childId: string, range: DateRange, revision: string) => {
       const query = journalQuery(range);
-      return send<ArrayBuffer>('/children/' + id(childId) + '/journal/output/word' + query +
+      const data = await send<ArrayBuffer>('/children/' + id(childId) + '/journal/output/word' + query +
         (query ? '&' : '?') + 'revision=' + id(revision), 'POST', undefined, 'arrayBuffer', 150000);
+      if (!roster) return data;
+      const { restoreWordNames } = await import('../writing/wordNames');
+      return restoreWordNames(data, names);
     },
     saveJournalEntry: (entryId: string, edit: Partial<JournalEdit>, expected_version: number) =>
       send<JournalEntry>('/journal-entries/' + id(entryId), 'PATCH', { ...edit, expected_version }),

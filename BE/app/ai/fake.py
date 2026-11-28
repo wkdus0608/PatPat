@@ -38,14 +38,6 @@ def _review(request: AIRequest) -> dict:
     blocks = request.payload["blocks"]
     incident_ids = [row["child_id"] for row in blocks if any(word in row["text"] for word in INCIDENT_WORDS)]
     flags, events = [], []
-    if incident_ids:
-        names = "·".join(roster[child_id] for child_id in incident_ids)
-        flags.append({
-            "kind": "incident",
-            "child_ids": incident_ids,
-            "question": f"{names} 이야기는 사건사고로 보여요. 보호자 안내용으로 부드럽게 쓸까요?",
-            "options": ["부드럽게", "그대로"],
-        })
     if len(incident_ids) >= 2:
         facts = []
         for row in blocks:
@@ -99,6 +91,19 @@ def _journal(request: AIRequest) -> dict:
     return {"content": f"{MARK}{request.payload['text'].strip()} 관찰함.", "learning": [], "incident": ""}
 
 
+def _weekly_journal(request: AIRequest) -> dict:
+    entries = []
+    for source in request.payload["sources"]:
+        if source["scope"] != "individual":
+            continue
+        quote = source["text"].splitlines()[0]
+        areas = default_areas(source.get("teacher_answer", quote))
+        if areas:
+            content = source.get("teacher_answer", quote)
+            entries.append({"source_id": source["source_id"], "quote": quote, "area": areas[0], "content": MARK + content})
+    return {"entries": entries, "questions": []}
+
+
 def _journal_word_layout(request: AIRequest) -> dict:
     """Match labeled fields to inline slots or immediately adjacent blanks."""
     fields_by_label = {field: (field,) for field in JOURNAL_WORD_FIELDS}
@@ -106,6 +111,9 @@ def _journal_word_layout(request: AIRequest) -> dict:
         "아동명": ("이름",), "유아명": ("이름",), "영아명": ("이름",), "성명": ("이름",),
         "이름/성별": ("이름", "성별"), "이름(성별)": ("이름", "성별"),
         "반명": ("반",), "관찰일자": ("관찰일",), "관찰날짜": ("관찰일",),
+        "작성자": ("작성교사",), "교사명": ("작성교사",), "교사이름": ("작성교사",),
+        "교사의해석및지원계획": ("해석및지원계획",), "교사해석및지원계획": ("해석및지원계획",),
+        "교사지원및후속계획": ("해석및지원계획",), "교사의해석및지원": ("해석및지원계획",),
     })
     layout = request.payload["layout"]
     paragraph_groups = [layout]
@@ -162,6 +170,7 @@ DEFAULT_HANDLERS: dict[AITask, Callable[[AIRequest], dict]] = {
     AITask.REVISE: _revise,
     AITask.JOURNAL_COMMON: _journal,
     AITask.JOURNAL_INDIVIDUAL: _journal,
+    AITask.WEEKLY_JOURNAL: _weekly_journal,
     AITask.JOURNAL_WORD_LAYOUT: _journal_word_layout,
     AITask.AREAS: _areas,
 }

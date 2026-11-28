@@ -37,6 +37,10 @@ def test_an_injected_link_never_reaches_the_saved_notice(tmp_path):
         fill(env, session, "다온", "다온이는 모래놀이터에서 두꺼비집을 만들었다.", ("자연탐구",))
         job = env.client.post(f"{V2}/sessions/{session['session_id']}/generate?manual_areas=true", headers=env.headers).json()
         assert job["status"] == "completed", job
+        if job["result"]["phase"] == "asking":  # a short note asks for more facts first; the teacher skips
+            answered = env.client.post(f"{V2}/sessions/{session['session_id']}/answers", headers=env.headers,
+                                       json={"answers": [], "skip_remaining": True})
+            assert answered.status_code == 202, answered.text
         notice = env.app.state.services.notices.get_by_session_child(session["session_id"], child_id)
         assert "http" not in notice["edited_text"] and "photo-patpat" not in notice["edited_text"]
         assert "두꺼비집" in notice["edited_text"]
