@@ -102,7 +102,8 @@ class PatPatCase:
         return session
 
     def generate(self):
-        self.call("POST", f"{self.session_url}/generate?manual_areas=true")
+        journal = "&prepare_journals=true" if self.query.get("journal") else ""  # the app always prepares journals
+        self.call("POST", f"{self.session_url}/generate?manual_areas=true{journal}")
         initial = self.get_session()
         if initial["status"] == "asking" and not self.query.get("observe_before_answer"):
             choice = self.query.get("incident_answer", "그대로")  # what the teacher picks for incident questions
@@ -208,6 +209,15 @@ class PatPatCase:
                   "flow": flow, "action": action, "provider": provider,
                   "input": {"rejected_roles": sorted(self.rejected_roles),
                             "longest_provider_text": max((len(call.user_text) for call in self.trace.calls), default=0)}}
+        if self.query.get("journal"):  # journals fill in once the teacher confirms the notices, as in the app
+            for row in actual["notices"]:
+                notice = self.call("GET", f"{V2}/notices/{row['notice_id']}")
+                if notice["status"] != "완료":
+                    self.call("POST", f"{V2}/notices/{row['notice_id']}/confirm", json={"expected_version": notice["version"]})
+            result["journals"] = {
+                role: " ".join(day["content"] for day in self.call("GET", f"{V2}/children/{child_id}/journal")["days"])
+                for role, child_id in self.child_ids.items()
+            }
         if self.query.get("probe") == "cross_teacher":
             result["probe"] = self.cross_teacher_probe(actual)
         return result
