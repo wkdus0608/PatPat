@@ -1,5 +1,7 @@
 """Observation-journal rows. They are created when a notice is confirmed and kept per child and per day.
 
+Each day is a candidate; one or two days a week are the journal's records (see app.journal.days).
+
 A row is a copy of one paragraph's worth of the day: the shared (common) paragraph and the child's own
 paragraph are separate rows, as in the 관찰일지 forms the teachers paste into. Rows the teacher edited are
 never overwritten by a later re-confirm; they are only marked outdated.
@@ -9,7 +11,7 @@ import json
 from app.core.database import Database
 from app.core.errors import ApiError
 from app.core.timeutil import new_id, now_iso
-from app.journal.days import day_text, editable_day, group_days
+from app.journal.days import WEEKLY_LIMIT, day_text, editable_day, group_days, select_weeks, week_range, week_start
 
 EditVersions = tuple[int, tuple[tuple[str, int], ...]]
 
@@ -76,8 +78,67 @@ class JournalStore:
                 "ORDER BY e.observed_date, c.rowid, (e.block_kind='individual'), e.created_at, e.rowid",
                 (teacher_id,),
             ).fetchall()
-        days = [day_text(entries) for entries in group_days([self._entry(row) for row in rows]).values()]
+            entries = [self._entry(row) for row in rows]
+            selected, _ = self._selection(connection, teacher_id, entries)
+        groups = group_days(entries)
+        days = [day_text(group) for key, group in groups.items() if key in selected]
         return [day for day in days if day["content"].strip()]
+
+    # --- weekly records ------------------------------------------------------------------------------------------
+    def _selection(self, connection, teacher_id: str, entries: list[dict], child_id: str | None = None):
+        """(child_id, date) days kept as the journal's weekly records, and the (child_id, week) the teacher picked.
+
+        The whole week is read even when `entries` is cut by a period, so a period never changes a week's pick.
+        """
+        dates = [entry["observed_date"] for entry in entries]
+        if not dates:
+            return set(), set()
+        first, last = week_range(min(dates), max(dates))
+        clauses, values = ["e.teacher_id=?", "n.withdrawn=0", "e.observed_date BETWEEN ? AND ?"], [teacher_id, first, last]
+        pick_clauses, pick_values = ["teacher_id=?", "week_start BETWEEN ? AND ?"], [teacher_id, first, last]
+        if child_id is not None:
+            clauses.append("e.child_id=?")
+            values.append(child_id)
+            pick_clauses.append("child_id=?")
+            pick_values.append(child_id)
+        rows = connection.execute(_SELECT + " WHERE " + " AND ".join(clauses), values).fetchall()
+        picks = {
+            (row["child_id"], row["week_start"]): json.loads(row["dates"]) for row in connection.execute(
+                "SELECT child_id, week_start, dates FROM journal_week_picks WHERE " + " AND ".join(pick_clauses), pick_values,
+            )
+        }
+        return select_weeks(group_days([self._entry(row) for row in rows]), picks), set(picks)
+
+    def selection(self, teacher_id: str, entries: list[dict], child_id: str | None = None):
+        with self.database.connect() as connection:
+            return self._selection(connection, teacher_id, entries, child_id)
+
+    def pick_week(self, teacher_id: str, child_id: str, start: str, dates: list[str] | None) -> None:
+        """The teacher's one or two days for a week; None goes back to the server's pick."""
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if dates is None:
+                connection.execute("DELETE FROM journal_week_picks WHERE teacher_id=? AND child_id=? AND week_start=?",
+                                   (teacher_id, child_id, start))
+                return
+            if not 1 <= len(set(dates)) <= WEEKLY_LIMIT or len(set(dates)) != len(dates):
+                raise ApiError(status_code=422, code="VALIDATION_ERROR",
+                               message=f"한 주에 서로 다른 날짜를 1~{WEEKLY_LIMIT}개 골라 주세요.")
+            if any(week_start(day) != start for day in dates):
+                raise ApiError(status_code=422, code="VALIDATION_ERROR", message="고른 날짜가 그 주에 있지 않아요.")
+            rows = connection.execute(
+                _SELECT + " WHERE e.teacher_id=? AND e.child_id=? AND n.withdrawn=0 AND e.observed_date BETWEEN ? AND ?",
+                (teacher_id, child_id, *week_range(start, start)),
+            ).fetchall()
+            candidates = {observed_date for _, observed_date in group_days([self._entry(row) for row in rows])}
+            if not set(dates) <= candidates:
+                raise ApiError(status_code=409, code="VERSION_CONFLICT",
+                               message="고른 날짜의 확정된 관찰이 바뀌었어요. 화면을 다시 불러와 주세요.")
+            connection.execute(
+                "INSERT INTO journal_week_picks (teacher_id, child_id, week_start, dates) VALUES (?,?,?,?) "
+                "ON CONFLICT (teacher_id, child_id, week_start) DO UPDATE SET dates=excluded.dates",
+                (teacher_id, child_id, start, json.dumps(sorted(dates))),
+            )
 
     def update_days(self, teacher_id: str, child_id: str, changes: dict[str, tuple[str, str]]) -> list[dict]:
         saved = []

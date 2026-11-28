@@ -316,6 +316,18 @@ MIGRATIONS: tuple[tuple[str, str], ...] = (
         UPDATE journal_outputs SET word_revision=revision WHERE word IS NOT NULL;
         """,
     ),
+    (
+        "014_journal_week_picks",
+        """
+        CREATE TABLE journal_week_picks (
+            teacher_id TEXT NOT NULL REFERENCES teachers(teacher_id),
+            child_id TEXT NOT NULL REFERENCES children(child_id),
+            week_start TEXT NOT NULL,
+            dates TEXT NOT NULL,
+            PRIMARY KEY (teacher_id, child_id, week_start)
+        );
+        """,
+    ),
 )
 
 

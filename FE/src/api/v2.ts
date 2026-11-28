@@ -136,6 +136,11 @@ export interface JournalDay extends JournalDayText {
   edit_version: number;
   revision: string;
   editable: boolean;
+  /** Monday of the day's week. */
+  week_start: string;
+  /** One of the week's one or two journal records; only these are output, archived and put in Word. */
+  selected: boolean;
+  picked_by_teacher: boolean;
 }
 
 export interface JournalArchiveEntry extends JournalDayText {
@@ -245,6 +250,10 @@ export function createV2Api(baseUrl: string, token: string | null, unauthorized?
     journal: (childId: string, range?: DateRange) => send<Journal>('/children/' + id(childId) + '/journal' + journalQuery(range)),
     saveJournalDays: (childId: string, days: JournalDayEdit[]) =>
       send<JournalDay[]>('/children/' + id(childId) + '/journal', 'PATCH', { days }),
+    pickJournalWeek: (childId: string, weekStart: string, dates: string[]) =>
+      send<JournalDay[]>('/children/' + id(childId) + '/journal/weeks/' + id(weekStart), 'PUT', { dates }),
+    resetJournalWeek: (childId: string, weekStart: string) =>
+      send<JournalDay[]>('/children/' + id(childId) + '/journal/weeks/' + id(weekStart), 'DELETE'),
     journalArchive: () => send<JournalArchiveEntry[]>('/journal/archive'),
     journalText: (childId: string, range?: DateRange) =>
       send<string>('/children/' + id(childId) + '/journal/export' + journalQuery(range, true), 'GET', undefined, 'text'),

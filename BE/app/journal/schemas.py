@@ -50,6 +50,15 @@ class JournalDayResponse(JournalDayText):
     edit_version: int
     revision: str
     editable: bool
+    week_start: str = Field(description="그 주의 월요일")
+    selected: bool = Field(description="true이면 그 주의 관찰일지 기록(주 1~2개). 출력·보관함·Word에는 이 날만 들어갑니다.")
+    picked_by_teacher: bool = Field(description="교사가 그 주의 기록을 직접 골랐으면 true, 서버가 고른 것이면 false")
+
+
+class WeekPick(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dates: list[date] = Field(min_length=1, max_length=2, description="그 주에 관찰일지로 남길 날짜 1~2개")
 
 
 class JournalArchiveEntry(JournalDayText):
@@ -62,7 +71,7 @@ class JournalResponse(BaseModel):
 
     child: JournalChild = Field(description="관찰일지 문서 머리(이름, 성별, 생년월일)")
     items: list[JournalEntryResponse]
-    days: list[JournalDayResponse] = Field(description="확정된 관찰을 날짜별로 모은 본문")
+    days: list[JournalDayResponse] = Field(description="확정된 관찰을 날짜별로 모은 본문. selected인 날이 그 주의 관찰일지다.")
     output_revision: str | None = None
     output_stale: bool = False
 

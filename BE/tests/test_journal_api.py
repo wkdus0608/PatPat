@@ -447,7 +447,7 @@ def test_removing_a_child_from_the_roster_keeps_the_journal(tmp_path):
 
 def test_editing_several_days_is_atomic_and_the_saved_text_appears_in_archive_and_export(tmp_path):
     with running_env(tmp_path) as env:
-        first_date, second_date = "2026-11-06", "2026-11-08"
+        first_date, second_date = "2026-11-06", "2026-11-10"  # different weeks: each is its week's record
         ids, _, first = day(env, date=first_date)
         _, _, second = day(env, ids, date=second_date)
         child = ids["다온"]
@@ -513,3 +513,89 @@ def test_a_restart_fails_rows_that_were_still_being_written(tmp_path):
         assert env.app.state.services.jobs.recover() == 1
         row = journal(env, ids["다온"])["items"][1]
         assert row["status"] == "failed" and row["error_code"] == "SERVER_RESTART"
+
+
+def test_auto_pick_keeps_the_richest_day_and_a_second_only_for_another_area():
+    from app.journal.days import auto_pick
+
+    def row(kind, areas, content="관찰"):
+        return {"block_kind": kind, "areas": areas, "content": content, "status": "ready"}
+
+    days = {
+        "2026-11-02": [row("common", ["예술경험"])],  # only the class activity
+        "2026-11-03": [row("individual", ["신체운동·건강"], "짧음")],
+        "2026-11-04": [row("individual", ["자연탐구", "의사소통"], "두 영역이 드러난 긴 관찰입니다.")],
+        "2026-11-05": [row("individual", ["자연탐구"], "같은 영역의 아주 긴 관찰입니다. " * 5)],
+    }
+    assert auto_pick(days) == ["2026-11-03", "2026-11-04"]  # the 11-05 day adds no area to 11-04
+    assert auto_pick({"2026-11-02": days["2026-11-02"]}) == ["2026-11-02"]
+    assert auto_pick({key: days[key] for key in ("2026-11-04", "2026-11-05")}) == ["2026-11-04"]
+    assert auto_pick({}) == []
+
+
+def _child_day(env, child_id, name, date, text, areas):
+    session = open_session(env, date)
+    fill(env, session, None, "교실에서 자유 놀이를 했어요.", ("사회관계",), place="교실", time_text="10:00")
+    fill(env, session, name, text, areas)
+    job = env.client.post(f"{V2}/sessions/{session['session_id']}/generate", headers=env.headers)
+    assert job.status_code == 202 and job.json()["status"] == "completed", job.text
+    notice = next(n for n in get_session(env, session["session_id"])["notices"] if n["child_id"] == child_id)
+    confirm(env, notice["notice_id"], 1)
+
+
+def test_a_week_keeps_one_or_two_days_and_the_teacher_can_choose_them(tmp_path):
+    with running_env(tmp_path) as env:
+        child = add_children(env, ["다온"])[0]
+        _child_day(env, child, "다온", "2026-11-09", "다온이는 블록을 높이 쌓았어요.", ("신체운동·건강",))
+        _child_day(env, child, "다온", "2026-11-10", "다온이는 블록을 색깔별로 나누고 '빨강이 많아'라고 말했어요.",
+                   ("자연탐구", "의사소통"))
+        _child_day(env, child, "다온", "2026-11-11", "다온이는 블록을 다시 색깔별로 나누었어요.", ("자연탐구",))
+        _child_day(env, child, "다온", "2026-11-16", "다온이는 친구에게 블록을 건넸어요.", ("사회관계",))
+        path = f"{V2}/children/{child}/journal"
+
+        def selected(query=""):
+            return [(d["observed_date"], d["selected"], d["picked_by_teacher"]) for d in journal(env, child, query)["days"]]
+
+        assert selected() == [
+            ("2026-11-09", True, False), ("2026-11-10", True, False), ("2026-11-11", False, False), ("2026-11-16", True, False),
+        ]
+        days = journal(env, child)["days"]
+        assert {d["week_start"] for d in days} == {"2026-11-09", "2026-11-16"}
+        # a period that cuts the week does not change the week's pick
+        assert selected("?from=2026-11-11") == [("2026-11-11", False, False), ("2026-11-16", True, False)]
+
+        text = env.client.get(path + "/export", headers=env.headers).text
+        assert "[2026-11-09]" in text and "[2026-11-10]" in text and "[2026-11-11]" not in text and "[2026-11-16]" in text
+        archived = [d["observed_date"] for d in env.client.get(f"{V2}/journal/archive", headers=env.headers).json()]
+        assert archived == ["2026-11-09", "2026-11-10", "2026-11-16"]
+        before = env.client.post(path + "/output", headers=env.headers).json()
+        assert "2026-11-11" not in before["text"]
+
+        week = path + "/weeks/2026-11-09"
+        picked = env.client.put(week, headers=env.headers, json={"dates": ["2026-11-11"]})
+        assert picked.status_code == 200, picked.text
+        assert [(d["observed_date"], d["selected"], d["picked_by_teacher"]) for d in picked.json()] == [
+            ("2026-11-09", False, True), ("2026-11-10", False, True), ("2026-11-11", True, True),
+        ]
+        assert journal(env, child)["output_stale"]
+        after = env.client.post(path + "/output", headers=env.headers).json()
+        assert "[2026-11-11]" in after["text"] and "[2026-11-09]" not in after["text"]
+        assert [d["observed_date"] for d in env.client.get(f"{V2}/journal/archive", headers=env.headers).json()] == [
+            "2026-11-11", "2026-11-16"]
+
+        for body, status in (
+            ({"dates": ["2026-11-09", "2026-11-10", "2026-11-11"]}, 422),  # more than two
+            ({"dates": ["2026-11-09", "2026-11-09"]}, 422),
+            ({"dates": []}, 422),
+            ({"dates": ["2026-11-16"]}, 422),  # another week
+            ({"dates": ["2026-11-12"]}, 409),  # no confirmed observation that day
+        ):
+            assert env.client.put(week, headers=env.headers, json=body).status_code == status, body
+        assert env.client.put(path + "/weeks/2026-11-10", headers=env.headers, json={"dates": ["2026-11-10"]}).status_code == 422
+        assert env.client.put(week, headers=env.headers_b, json={"dates": ["2026-11-11"]}).status_code == 404
+        assert env.client.put(week, json={"dates": ["2026-11-11"]}).status_code == 401
+
+        reset = env.client.delete(week, headers=env.headers)
+        assert reset.status_code == 200
+        assert [(d["observed_date"], d["selected"]) for d in reset.json()] == [
+            ("2026-11-09", True), ("2026-11-10", True), ("2026-11-11", False)]

@@ -34,11 +34,14 @@ def delete_template(database, teacher_id: str) -> None:
 
 
 def _source(services, teacher_id: str, child: dict, rows: list[dict], form) -> tuple[str, str, list[dict], str]:
-    ready, _ = export.exportable(rows)
+    selected, _ = services.journal_store.selection(teacher_id, rows, child["child_id"])
+    ready, _ = export.exportable(rows, selected)
     text = export.as_text(child, ready)
     days = []
     rules = (services.profile.get_document(teacher_id, "record_format")[0] or "") if form else ""
-    for entries in group_days(rows).values():
+    for key, entries in group_days(rows).items():
+        if key not in selected:
+            continue
         day = day_text(entries)
         if not day["content"].strip():
             continue

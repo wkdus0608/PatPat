@@ -7,7 +7,8 @@ import type { Account } from '../auth/controller';
 import { colors } from '../ui/theme';
 import { copyRecord } from '../ui/clipboard';
 import { DatePicker } from '../ui/DatePicker';
-import { WorkButton, WorkField, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
+import { WorkButton, WorkChoice, WorkField, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
+import { groupWeeks, togglePick, weekLabel } from './journalWeeks';
 import { saveWordFile } from './wordFiles';
 
 type Draft = JournalDayEdit & { original: string };
@@ -52,10 +53,10 @@ function JournalText({ name, output, download, onClose }: {
   );
 }
 
-function JournalCard({ journal, api, range, onEditing, onSaved, onOutput, onReload }: {
+function JournalCard({ journal, api, range, onEditing, onSaved, onWeek, onOutput, onReload }: {
   journal: Journal; api: V2Api; range: DateRange;
   onEditing(childId: string, editing: boolean): void; onSaved(childId: string, days: JournalDay[]): void;
-  onOutput(childId: string, output: JournalOutput): void; onReload(): void;
+  onWeek(childId: string, days: JournalDay[]): void; onOutput(childId: string, output: JournalOutput): void; onReload(): void;
 }) {
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
   const [output, setOutput] = useState<JournalOutput | null>(null);
@@ -70,7 +71,7 @@ function JournalCard({ journal, api, range, onEditing, onSaved, onOutput, onRelo
 
   function startEditing() {
     action.setError(null);
-    setDrafts(days.filter(day => day.editable).map(day => ({
+    setDrafts(days.filter(day => day.editable && day.selected).map(day => ({
       observed_date: day.observed_date, content: day.content, original: day.content, expected_revision: day.revision,
     })));
   }
@@ -101,6 +102,48 @@ function JournalCard({ journal, api, range, onEditing, onSaved, onOutput, onRelo
     else entriesByDate.set(entry.observed_date, [entry]);
   }
   const editedDays = new Map(days.filter(day => day.edit_version > 0).map(day => [day.observed_date, day]));
+  const dayByDate = new Map(days.map(day => [day.observed_date, day]));
+  const records = days.filter(day => day.selected && day.content.trim());
+
+  function pick(start: string, date: string, on: boolean) {
+    const selected = days.filter(day => day.week_start === start && day.selected).map(day => day.observed_date);
+    const next = togglePick(selected, date, on);
+    if ('error' in next) {
+      action.setError(next.error);
+      return;
+    }
+    void action.run(async () => onWeek(child.child_id, await api.pickJournalWeek(child.child_id, start, next.dates)));
+  }
+
+  function renderDate(date: string, entries: JournalEntry[]) {
+    const edited = editedDays.get(date);
+    const day = dayByDate.get(date);
+    const metadata = edited && [edited.places.join(', '), edited.times.join(', ')].filter(Boolean).join(' · ');
+    return <View key={date} style={[styles.entry, day && !day.selected && styles.candidate]}>
+      <View style={workStyles.between}>
+        <Text style={workStyles.label}>{date}</Text>
+        {day && <WorkChoice checkbox label="관찰일지에 넣기" selected={day.selected} disabled={action.busy}
+          onPress={() => pick(day.week_start, date, !day.selected)} />}
+      </View>
+      {day && !day.selected && <WorkMessage>후보 · 출력과 보관함에는 넣지 않아요.</WorkMessage>}
+      {edited && <View style={styles.observation}>
+        {edited.areas.length > 0 && <WorkMessage>관찰영역 · {edited.areas.join(', ')}</WorkMessage>}
+        {!!metadata && <WorkMessage>{metadata}</WorkMessage>}
+        <Text selectable style={workStyles.body}>{edited.content}</Text>
+      </View>}
+      {entries.filter(entry => !edited || entry.is_draft).map(entry => (
+        <View key={entry.entry_id} style={styles.observation}>
+          {entry.is_draft && <WorkMessage>초안</WorkMessage>}
+          {entry.areas.length > 0 && <WorkMessage>관찰영역 · {entry.areas.join(', ')}</WorkMessage>}
+          {!!(entry.place || entry.time_text) &&
+            <WorkMessage>{[entry.place, entry.time_text].filter(Boolean).join(' · ')}</WorkMessage>}
+          {entry.status === 'pending' ? <WorkMessage>관찰일지를 만들고 있어요.</WorkMessage>
+            : entry.status === 'failed' ? <WorkMessage error>관찰일지를 만들지 못했어요. 수정하기에서 내용을 입력할 수 있어요.</WorkMessage>
+              : <Text selectable style={workStyles.body}>{entry.content}</Text>}
+        </View>
+      ))}
+    </View>;
+  }
 
   return (
     <View style={workStyles.panel}>
@@ -113,27 +156,17 @@ function JournalCard({ journal, api, range, onEditing, onSaved, onOutput, onRelo
             onChangeText={content => setDrafts(current => current?.map(day =>
               day.observed_date === draft.observed_date ? { ...day, content } : day) ?? null)} />
         </View>
-      )) : Array.from(entriesByDate, ([date, entries]) => {
-        const edited = editedDays.get(date);
-        const metadata = edited && [edited.places.join(', '), edited.times.join(', ')].filter(Boolean).join(' · ');
-        return <View key={date} style={styles.entry}>
-          <Text style={workStyles.label}>{date}</Text>
-          {edited && <View style={styles.observation}>
-            {edited.areas.length > 0 && <WorkMessage>관찰영역 · {edited.areas.join(', ')}</WorkMessage>}
-            {!!metadata && <WorkMessage>{metadata}</WorkMessage>}
-            <Text selectable style={workStyles.body}>{edited.content}</Text>
-          </View>}
-          {entries.filter(entry => !edited || entry.is_draft).map(entry => (
-            <View key={entry.entry_id} style={styles.observation}>
-              {entry.is_draft && <WorkMessage>초안</WorkMessage>}
-              {entry.areas.length > 0 && <WorkMessage>관찰영역 · {entry.areas.join(', ')}</WorkMessage>}
-              {!!(entry.place || entry.time_text) &&
-                <WorkMessage>{[entry.place, entry.time_text].filter(Boolean).join(' · ')}</WorkMessage>}
-              {entry.status === 'pending' ? <WorkMessage>관찰일지를 만들고 있어요.</WorkMessage>
-                : entry.status === 'failed' ? <WorkMessage error>관찰일지를 만들지 못했어요. 수정하기에서 내용을 입력할 수 있어요.</WorkMessage>
-                  : <Text selectable style={workStyles.body}>{entry.content}</Text>}
-            </View>
-          ))}
+      )) : groupWeeks(entriesByDate.keys()).map(([start, dates]) => {
+        const week = days.filter(day => day.week_start === start);
+        const kept = week.filter(day => day.selected).length;
+        return <View key={start} style={styles.week}>
+          <View style={workStyles.between}>
+            <Text style={workStyles.title}>{weekLabel(start)}</Text>
+            {week.some(day => day.picked_by_teacher) && <WorkButton label="자동 선택으로" secondary disabled={action.busy}
+              onPress={() => { void action.run(async () => onWeek(child.child_id, await api.resetJournalWeek(child.child_id, start))); }} />}
+          </View>
+          {week.length > 0 && <WorkMessage>관찰일지 {kept}개 · 후보 {week.length - kept}개</WorkMessage>}
+          {dates.map(date => renderDate(date, entriesByDate.get(date) ?? []))}
         </View>;
       })}
       {action.error && <WorkMessage error>{action.error}</WorkMessage>}
@@ -146,14 +179,14 @@ function JournalCard({ journal, api, range, onEditing, onSaved, onOutput, onRelo
           }} />
         </> : <>
           <WorkButton label={journal.output_stale ? '재출력하기' : '출력하기'} busy={action.busy}
-            disabled={!days.some(day => day.content.trim())} onPress={() => {
+            disabled={records.length === 0} onPress={() => {
             void action.run(async () => {
               const result = await api.journalOutput(child.child_id, range);
               onOutput(child.child_id, result);
               setOutput(result);
             });
           }} />
-          <WorkButton label="수정하기" secondary disabled={action.busy || !days.some(day => day.editable)} onPress={startEditing} />
+          <WorkButton label="수정하기" secondary disabled={action.busy || !days.some(day => day.editable && day.selected)} onPress={startEditing} />
         </>}
       </View>
       {output && <JournalText name={child.name} output={output}
@@ -217,6 +250,13 @@ export function JournalWorkspace({ api, account, active, rosterVersion, journalV
       ? { ...journal, days: journal.days.map(day => saved.get(day.observed_date) ?? day), output_stale: !!journal.output_revision }
       : journal) ?? null);
   }
+  function updateWeek(childId: string, weekDays: JournalDay[]) {
+    localSaves.current += 1;
+    const saved = new Map(weekDays.map(day => [day.observed_date, day]));
+    setJournals(values => values?.map(journal => journal.child.child_id === childId
+      ? { ...journal, days: journal.days.map(day => saved.get(day.observed_date) ?? day), output_stale: !!journal.output_revision }
+      : journal) ?? null);
+  }
   function updateOutput(childId: string, output: JournalOutput) {
     localSaves.current += 1;
     setJournals(values => values?.map(journal => journal.child.child_id === childId
@@ -240,7 +280,7 @@ export function JournalWorkspace({ api, account, active, rosterVersion, journalV
       {!journals && !error && <ActivityIndicator color={colors.ink} accessibilityLabel="관찰일지 불러오는 중" />}
       {journals?.length === 0 && <WorkMessage>설정에서 아동을 등록해 주세요.</WorkMessage>}
       {journals?.map(journal => <JournalCard key={journal.child.child_id} journal={journal} api={api}
-        range={range} onEditing={onEditing} onSaved={updateDays} onOutput={updateOutput} onReload={() => setAttempt(value => value + 1)} />)}
+        range={range} onEditing={onEditing} onSaved={updateDays} onWeek={updateWeek} onOutput={updateOutput} onReload={() => setAttempt(value => value + 1)} />)}
       {error && <WorkButton label="다시 불러오기" secondary onPress={() => setAttempt(value => value + 1)} />}
     </ScrollView>
   );
@@ -248,6 +288,8 @@ export function JournalWorkspace({ api, account, active, rosterVersion, journalV
 
 const styles = StyleSheet.create({
   entry: { paddingVertical: 11, borderTopWidth: 1, borderTopColor: colors.line, gap: 10 },
+  candidate: { opacity: 0.6 },
+  week: { gap: 6, paddingTop: 8 },
   observation: { gap: 4 },
   dayInput: { minHeight: 126 },
   metadataRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },

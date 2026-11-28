@@ -84,6 +84,9 @@ def test_word_output_is_an_editable_snapshot_replaced_only_by_reoutput(tmp_path)
         child = ids["다온"]
         route = f"{V2}/children/{child}/journal"
         assert env.client.patch(f"{V2}/children/{child}/details", headers=env.headers, json={"gender": "여"}).is_success
+        # the same week with the same areas keeps one day; the teacher keeps both
+        picked = env.client.put(route + "/weeks/2026-11-02", headers=env.headers, json={"dates": ["2026-11-06", "2026-11-07"]})
+        assert picked.is_success and all(day["selected"] for day in picked.json())
 
         def preview():
             response = env.client.post(route + "/output", headers=env.headers)
