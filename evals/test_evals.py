@@ -151,4 +151,5 @@ class PoliteEndingTests(unittest.TestCase):
         self.assertEqual(polite("특이사항\n바깥놀이 중 다쳤다.\n부위 확인 필요"), "fail")
         self.assertEqual(polite("특이사항\n바깥놀이 중 다쳤어요.\n부위 확인 필요"), "pass")
         self.assertEqual(polite("특이사항\n밴드를 붙여 주었습니다."), "pass")
-        self.assertEqual(grade_case(case, {"notices": {}})["checks"][-1]["status"], "pass")  # nothing written, nothing plain
+        empty = grade_case(case, {"notices": {}})["checks"]
+        self.assertEqual(next(c["status"] for c in empty if c["name"] == "polite_endings_C02"), "pass")  # nothing written
