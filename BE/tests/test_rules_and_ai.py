@@ -440,6 +440,15 @@ def test_review_prompt_puts_what_happened_to_a_child_on_that_childs_side(bundle)
     assert "그 아이에게 일어난 일(다친 곳, 받은 처치, 들은 사과)을 모두 그 아이 쪽에 쓴다" in text
 
 
+def test_review_prompt_keeps_a_mention_out_of_joint_events(bundle):
+    """R16 (EV-71): a child only mentioned in another child's block got that child's action as its own side."""
+    child = ChildCtx("A", "다온")
+    block = BlockCtx("b1", "A", "블록을 쌓았다.", ("자연탐구",))
+    text = prompts.build_review(bundle, cls=CLS, roster=[child], common=None, blocks=[block]).user_text
+    assert "사건사고이거나 얽힌 아이들 각자의 입력에 그 일이 함께 적혀 있을 때만 넣는다" in text
+    assert "그 일은 입력을 적은 아이의 관찰로만 둔다" in text
+
+
 def test_journal_prompt_keeps_incident_facts_out_of_content(bundle):
     """R12 (EV-29): an incident written in both content and incident showed up twice in the journal."""
     child = ChildCtx("A", "다온")
