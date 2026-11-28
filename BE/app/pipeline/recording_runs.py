@@ -1,4 +1,5 @@
 """Recording-backed initial drafts and version-checked regeneration candidates."""
+import re
 from collections import Counter
 
 from app.ai import observations, prompts
@@ -18,6 +19,17 @@ def question_key(flag: dict) -> tuple:
 
 def for_children(flag: dict, targets: set[str]) -> bool:
     return not flag["child_ids"] or bool(targets.intersection(flag["child_ids"]))
+
+
+_UNNAMED_CHILD = re.compile(r"(?:한|어떤|다른|또 다른) (?:아이|친구|유아)")
+
+
+def scope_question(quote: str) -> str:
+    """Ask who did it, not "whose observation" it is: the teacher observed all of it."""
+    unnamed = _UNNAMED_CHILD.search(quote)
+    if unnamed:
+        return f"녹음의 ‘{quote}’에서 ‘{unnamed.group(0)}’는 누구인가요?"
+    return f"녹음의 ‘{quote}’는 어느 아이의 일인가요?"
 
 
 def nothing_to_write() -> ApiError:
@@ -130,11 +142,9 @@ class RecordingDrafts:
             blocks=tuple(ctx.blocks[child.child_id] for child in ctx.present),
         )
         data = self.pipeline._call(request, ctx).data
-        prior = {}
+        prior: dict[tuple, set] = {}  # one quote may have gone to several children (it named them all)
         for item in draft["payload"].get("prior_facts", []):
-            key = item["recording_id"], item["quote"]
-            target = item["target"]
-            prior[key] = target if prior.get(key, target) == target else None
+            prior.setdefault((item["recording_id"], item["quote"]), set()).add(item["target"])
         facts, flags, seen = [], [], set()
         names = Counter(child.name for child in ctx.present)
         protected_names = {child.name for child in ctx.roster}
@@ -166,30 +176,37 @@ class RecordingDrafts:
             candidates = set(exact)
             if heard:
                 candidates.update(child.child_id for child in ctx.roster if matching_name(heard, child.name))
-            target = None
+            targets: list[str] | None = None
             if row.get("scope") == "common" and not candidates and not heard:
-                target = ""
+                targets = [""]
+            elif len(exact) >= 2 and set(exact) <= present and set(exact) == candidates:
+                # "하준이와 서아가 손잡이를 잡았다": the quote names the children itself, so it is each one's record.
+                targets = sorted(exact)
             elif row.get("scope") == "individual" and len(candidates) == 1:
                 candidate, = candidates
                 if candidate in present and candidate == row.get("child_id"):
-                    target = candidate
+                    targets = [candidate]
             if key in prior:
-                previous_target = prior[key]
-                if previous_target is None or previous_target in options.values():
-                    target = previous_target if target in (None, previous_target) else None
-            fact = {"recording_id": recording_id, "quote": quote, "target": target, "resolved": key in prior and target == prior[key]}
+                previous = prior[key]
+                if previous <= set(options.values()) and targets in (None, sorted(previous)):
+                    targets = sorted(previous)
+                else:
+                    targets = None
             corrected = correct_transcription_typos(quote, row.get("corrections"), protected_names | ({heard} if heard else set()))
+            fact = {"recording_id": recording_id, "quote": quote}
             if corrected != quote:
                 fact["corrected_text"] = corrected
             if heard and candidates and heard not in exact.values():
                 fact["heard_name"] = heard
-            if target is None:
+            if targets is None:
                 flag_id = new_id()
-                fact["flag_id"] = flag_id
+                facts.append({**fact, "target": None, "resolved": False, "flag_id": flag_id})
                 flags.append({"flag_id": flag_id, "kind": "recording_scope", "child_ids": [],
-                              "question": f"녹음의 ‘{quote}’는 누구의 관찰인가요?", "options": list(options),
+                              "question": scope_question(quote), "options": list(options),
                               "answer": None, "status": "open"})
-            facts.append(fact)
+                continue
+            resolved = key in prior and set(targets) == prior[key]
+            facts.extend({**fact, "target": target, "resolved": resolved} for target in targets)
         if flags:
             self.store.advance(draft, "asking", facts=facts, flags=flags, scope_options=options, question_stage="scope")
         else:

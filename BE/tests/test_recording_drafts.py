@@ -230,3 +230,32 @@ def test_recording_typos_are_corrected_before_review_without_changing_source(tmp
         with env.app.state.database.connect() as connection:
             cached = connection.execute("SELECT text FROM recording_transcripts WHERE recording_id=?", (recording,)).fetchone()
         assert cached["text"] == quote
+
+
+def test_a_quote_naming_two_children_goes_to_both_and_an_unnamed_child_is_asked_by_who(tmp_path):
+    with running_env(tmp_path) as env:
+        doyun, seoa, hajun = add_children(env, ["도윤", "서아", "하준"])
+        session = open_session(env)
+        recording = seed_audio(env, "sandpit")
+        both = "모래 놀이터에서 하준이와 서아가 삽 손잡이를 잡고 있었다."
+        unnamed = "손잡이를 놓으면서 한 아이가 뒤로 주저앉았다."
+        stt = FixtureTranscriber()
+        stt.texts["sandpit"] = f"{both} {unnamed}"
+        env.app.state.services.recording_drafts.transcripts.client = stt
+        env.app.state.ai_client.handlers[AITask.RECORDING_OBSERVATIONS] = lambda _: {"observations": [
+            {"recording_id": recording, "quote": both, "scope": "individual", "child_id": hajun, "heard_name": "하준"},
+            {"recording_id": recording, "quote": unnamed, "scope": "individual", "child_id": None, "heard_name": ""},
+        ]}
+
+        path = path_for(session)
+        run = post(env, path, {"recording_ids": [recording]})["run"]
+        assert run["stage"] == "asking"
+        flag, = run["flags"]  # the quote that names 하준 and 서아 is not asked about
+        assert flag["question"] == f"녹음의 ‘{unnamed}’에서 ‘한 아이’는 누구인가요?"
+        assert "관찰" not in flag["question"]
+        post(env, f"{path}/{run['run_id']}/answers", {"answers": {flag["flag_id"]: "서아"}})
+        review, = env.app.state.ai_client.calls_for(AITask.REVIEW)
+        texts = {block["child_id"]: block["text"] for block in review.payload["blocks"]}
+        assert both in texts[hajun] and unnamed not in texts[hajun]
+        assert both in texts[seoa] and unnamed in texts[seoa]
+        assert not texts.get(doyun)
