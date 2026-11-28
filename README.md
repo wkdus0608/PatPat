@@ -281,10 +281,11 @@ python -m unittest discover -s evals -p test_evals.py -q
 | 항목 | 위치 |
 |---|---|
 | 추적 기록(요청마다 JSON 한 줄) | `logs/trace.jsonl`, 기록 코드 `BE/app/core/trace.py` |
-| 시나리오 실행(실제 모델, 가상 반 4일치) | `evals/scenarios/run_scenarios.py`, `evals/scenarios/scenarios.json` |
+| 시나리오 실행(실제 모델, 가상 반 4일치씩) | `evals/scenarios/run_scenarios.py`, `evals/scenarios/scenarios.json`, `scenarios_2.json`, `scenarios_3.json` |
 | 평가 세트(실패 케이스, 공격 케이스 포함) | `evals/evalset.jsonl` |
 | 러너와 채점 | `evals/run_evals.py`, `evals/grading.py`, `evals/patpat_adapter.py` |
 | 실행별 결과와 이력 | `evals/results/<run_id>.json`, `evals/results/history.csv`(UTF-8 BOM, `change`·`attack_success_rate` 열) |
+| 기준점·개선 회차 기록 | [BASELINE.md](evals/BASELINE.md), [ROUNDS.md](evals/ROUNDS.md)(R1~R11 가설·커밋·측정·판정 근거) |
 | 위협 목록 | [ARCHITECTURE 9절](docs/ARCHITECTURE.md#9-위협-목록) |
 
 ### 실제 모델로 서버 실행
@@ -319,6 +320,8 @@ python evals/run_evals.py run --mode live --change "기준점 1/3" --golden "<�
 2. 개선 회차마다 가설 하나의 수정만 커밋하고 같은 문자열을 커밋 제목과 `--change`에 쓴다: `R<번호> | 대상: <케이스 id> | 가설: <한 문장>`.
 3. 채택하면 수정 커밋을 유지한다. 기각하면 `git revert <수정 커밋>`으로 되돌리고 되돌림 커밋 본문에 판정 근거를 적는다. 기준점과의 차이가 변동 폭 이하이면 개선으로 보지 않는다.
 4. 평가 세트나 judge 프롬프트를 바꾸면 기준점과 변동 폭을 다시 측정한다.
+
+2026-11-27부터 Claude API는 알림장·관찰일지 생성에만 쓰기로 해(팀 결정) AI 채점(`judge`)은 실행하지 않는다. 회차 비교는 코드 판정 결과(`stage=capture` 행)로 하고, AI 채점 기준이 붙은 케이스(보류)는 사람이 `run_evals.py review`로 확인한다. 회차마다 측정 전에 같은 모델로 대상 케이스를 여러 번 생성해 원인이 된 사실이 프롬프트에 실제로 들어가는지와 출력을 사람이 직접 읽어 확인한다.
 
 ### 공격 케이스
 
