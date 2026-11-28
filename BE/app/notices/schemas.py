@@ -10,7 +10,7 @@ NoticeStatus = Literal["작성중", "검토중", "완료"]
 class WarningItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    code: Literal["TEACHER_LED", "UNSUPPORTED_FEELING"]
+    code: Literal["TEACHER_LED", "UNSUPPORTED_FEELING", "LINK_REMOVED"]  # LINK_REMOVED: 입력에 없는 링크를 지움(R5)
     word: str
 
 

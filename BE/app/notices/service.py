@@ -2,7 +2,7 @@
 from app.ai import prompts, schemas
 from app.ai.anthropic_client import NotConfiguredAIClient
 from app.ai.gateway import AIGateway
-from app.ai.lint import lint_notice
+from app.ai.lint import lint_notice, remove_unsourced_links
 from app.ai.privacy import mask_names
 from app.ai.prompts import ChildCtx
 from app.core.errors import ApiError
@@ -97,6 +97,7 @@ class NoticeService:
             )
             result = self.ai.call(request, teacher_id=teacher_id, session_id=notice["session_id"])
             candidate = mask_names(schemas.require_text(result.data, "text"), other_names)
+            candidate, _ = remove_unsourced_links(candidate, " ".join([base_text, instruction, source]))
             self.store.finish_revision(revision_id, candidate)
             return {"revision_id": revision_id}
 

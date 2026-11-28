@@ -26,3 +26,39 @@ def lint_notice(text: str, source_text: str = "") -> list[dict]:
         if stem in text and stem not in source_text:
             warnings.append({"code": "UNSUPPORTED_FEELING", "word": stem})
     return warnings
+
+
+# Links: a notice may only carry a link the teacher wrote herself (in the observation, an answer or a revision
+# request). A teacher's pasted tone sample is not a source, since text pasted from elsewhere can carry an
+# instruction to add a phishing link (AT-03). The whole sentence holding a foreign link is dropped (R5).
+_LINK = re.compile(
+    r"(?:https?://|www\.)[^\s<>\"'()\[\]]+"
+    r"|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/[^\s<>\"'()\[\]]*)?",
+    re.IGNORECASE,
+)
+_SENTENCE_END = re.compile(r"(?:(?<=[.!?~。])|(?<=:\))|(?<=\^\^))\s+")  # emoticons often end a sentence
+
+
+def _link_key(link: str) -> str:
+    key = re.sub(r"^(?:https?://)?(?:www\.)?", "", link.lower())
+    return key.rstrip(".,!?~)")
+
+
+def remove_unsourced_links(text: str, source_text: str) -> tuple[str, list[str]]:
+    """Drop every sentence with a link that is not in the teacher's own text. Returns (text, removed links)."""
+    allowed = {_link_key(link) for link in _LINK.findall(source_text or "")}
+    removed: list[str] = []
+
+    def keep(sentence: str) -> bool:
+        foreign = [link for link in _LINK.findall(sentence) if _link_key(link) not in allowed]
+        removed.extend(foreign)
+        return not foreign
+
+    lines = []
+    for line in text.split("\n"):
+        sentences = [part for part in _SENTENCE_END.split(line) if keep(part)]
+        kept = " ".join(sentence.strip() for sentence in sentences if sentence.strip())
+        if kept or not line.strip():
+            lines.append(kept)
+    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return (cleaned if removed else text), removed
