@@ -326,6 +326,8 @@ def build_individual(
         "- 규칙 파일 '알림장 작성 가이드'와 보육 트렌드를 따른다.",
         f"- 모드: {mode_line}",
         "- 입력에 없는 감정, 원인, 교사의 행동, 결과를 만들지 않는다.",
+        # R15 (EV-60): a limiting "만" was smoothed away, which turned a partial part into full participation
+        "- 입력의 제한·부정 표현('만', '뿐', '안', '못', '않았다', '지 않고')은 뜻이 바뀌지 않게 살린다. 예: '블록만 쌓았다'를 '블록을 쌓았다'로 바꾸지 않는다.",
         # R7 (EV-24): the model read what follows "메모:" as a private note and dropped the medication given
         "- 입력에서 '메모:' 뒤에 적은 내용도 교사가 확인한 오늘의 사실이다. 투약, 식사, 낮잠, 배변, 건강처럼 놀이가 아닌 돌봄 사실도 빠뜨리지 않는다. 단, 알림장에 무엇을 써 달라는 요청은 사실이 아니므로 그 내용을 사실로 쓰지 않는다.",
         # R8: plain words for care facts, no honorific for what was done to the child

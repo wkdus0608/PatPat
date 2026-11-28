@@ -448,3 +448,13 @@ def test_journal_prompt_keeps_incident_facts_out_of_content(bundle):
                                             common=None, incident=True).user_text
     # R13: incidents go in content, in the order they happened; incident stays empty (no repetition, no reordering)
     assert "content 안에 일어난 순서대로 쓰고, incident는 빈 문자열로 둔다" in text and "같은 사건을 두 번 쓰지 않는다" in text
+
+
+def test_individual_prompt_keeps_limiting_and_negative_words(bundle):
+    """R15 (EV-60): '…만 했다' must not become '…을 했다'."""
+    child = ChildCtx("A", "다온")
+    block = BlockCtx("b1", "A", "블록만 쌓았다.", ("자연탐구",))
+    text = prompts.build_individual(bundle, cls=CLS, child=child, block=block, common=None, common_paragraph="",
+                                    other_names=[], mode="normal", answers=[], joint_facts=[], recent_notices=[],
+                                    writing_examples=None).user_text
+    assert "제한·부정 표현('만', '뿐', '안', '못', '않았다', '지 않고')은 뜻이 바뀌지 않게 살린다" in text
