@@ -416,9 +416,9 @@ def build_revise(
 # --- journal rows ------------------------------------------------------------------------------------------
 _JOURNAL_AREA_GUIDANCE = (
     "- content에는 계기, 교사의 지원, 관찰 사실, 확인된 지원 계획을 근거에 맞게 간결히 쓴다. "
-    "incident에는 사건사고의 확인된 사실을 별도로 쓰며, content나 incident에 해당하는 내용이 없으면 해당 값은 빈 문자열이다. "
-    # R12 (EV-29): the server appends incident after content, so an incident written in both appears twice
-    "incident에 쓴 사건 사실(경위, 다친 곳, 처치, 교사의 말, 울음과 그친 일)은 content와 learning에 다시 쓰지 않는다. 서버가 incident를 content 뒤에 이어 붙인다. "
+    # R13 (EV-30·50·70): the server appends incident after content, so an incident kept apart ended up after what
+    # happened later; R12 (EV-29): an incident written in both places appeared twice. One place, in order.
+    "사건사고가 있으면 사건 사실(경위, 다친 곳, 처치, 교사의 말, 울음과 그친 일)도 content 안에 일어난 순서대로 쓰고, incident는 빈 문자열로 둔다. 같은 사건을 두 번 쓰지 않는다. content에 해당하는 내용이 없으면 빈 문자열이다. "
     "learning에는 선택한 관찰영역마다 근거가 있는 경우 발달적 의미를 반드시 적는다. "
     "선택한 영역이 없으면 실제 장면에서 뚜렷하게 드러난 경험만 고른다. "
     "각 항목의 areas는 영역 이름, evidence는 해당 행동이나 말이 드러나는 짧은 원문 구절, text는 본문에 들어갈 사무체 문장이다. "
@@ -471,7 +471,7 @@ def build_journal_individual(
     from_inputs: bool = False,
 ) -> AIRequest:
     incident_line = (
-        "- 입력에 사건사고가 있다. 사건의 경위, 이 아이의 행동이나 결과, 교사의 조치 중 확인된 내용을 incident에 반드시 기록한다. 모호한 일부 사실을 이유로 사건 전체를 생략하지 않는다. 다친 부위가 확실한 신체 부위로 확인되지 않으면 그 구절을 옮기지 말고 쓸린 사실과 조치만 남긴다. 예: '살짝 쓸린 곳을 교사가 살핌.' 방향과 정도도 확인된 것만 쓴다."
+        "- 입력에 사건사고가 있다. 사건의 경위, 이 아이의 행동이나 결과, 교사의 조치 중 확인된 내용을 content에 일어난 순서대로 반드시 기록한다. 모호한 일부 사실을 이유로 사건 전체를 생략하지 않는다. 다친 부위가 확실한 신체 부위로 확인되지 않으면 그 구절을 옮기지 말고 쓸린 사실과 조치만 남긴다. 예: '살짝 쓸린 곳을 교사가 살핌.' 방향과 정도도 확인된 것만 쓴다."
         if incident
         else "- 사건사고가 아니면 놀이 관찰로 쓴다."
     )

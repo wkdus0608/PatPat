@@ -433,4 +433,5 @@ def test_journal_prompt_keeps_incident_facts_out_of_content(bundle):
     block = BlockCtx("b1", "A", "친구에게 손등을 물려 울었다.", ("사회관계",))
     text = prompts.build_journal_individual(bundle, cls=CLS, child=child, text="친구에게 손등을 물려 울었다.", block=block,
                                             common=None, incident=True).user_text
-    assert "incident에 쓴 사건 사실" in text and "content와 learning에 다시 쓰지 않는다" in text
+    # R13: incidents go in content, in the order they happened; incident stays empty (no repetition, no reordering)
+    assert "content 안에 일어난 순서대로 쓰고, incident는 빈 문자열로 둔다" in text and "같은 사건을 두 번 쓰지 않는다" in text
