@@ -188,6 +188,8 @@ def build_review(
         "- 질문은 한 문장이다. missing_fact에서 직접 입력으로 행동·말·반응을 물을 때는 options를 빈 배열로 두고 확인되지 않은 행동을 질문에 전제하지 않는다.",
         "- 그 밖의 options는 2~4개다. 사건사고 질문의 options는 [\"부드럽게\", \"그대로\"]다.",
         "- joint_events: 두 아이 이상이 얽힌 같은 일이 있으면 아이별로 상대 아이 이름을 \"친구\"로 바꾼 사실만 facts에 쓴다.",
+        # R11 (EV-21): the care given to the bitten child was sometimes put only on the biter's side
+        "- 각 아이의 facts에는 그 아이가 한 일과 그 아이에게 일어난 일(다친 곳, 받은 처치, 들은 사과)을 모두 그 아이 쪽에 쓴다. 교사가 다른 아이 블록에 적었더라도 다친 아이가 받은 처치는 다친 아이의 facts에 넣는다.",
         "- incident_child_ids: 사건사고로 보이는 아이의 child_id.",
         "- 입력에 없는 사실을 추가하지 않는다.",
         "",

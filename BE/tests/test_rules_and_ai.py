@@ -417,3 +417,11 @@ def test_notice_prompts_show_the_common_time_as_the_common_activitys(tmp_path):
         # the journal still gets the place/time it had before (calculated by its own path)
         journal = [call.user_text for call in env.app.state.ai_client.calls_for(AITask.JOURNAL_INDIVIDUAL)]
         assert all("이 아이 입력에는 없음" not in text for text in journal)
+
+
+def test_review_prompt_puts_what_happened_to_a_child_on_that_childs_side(bundle):
+    """R11 (EV-21): the bitten child's care belongs to the bitten child's facts even when written in the biter's block."""
+    child = ChildCtx("A", "다온")
+    block = BlockCtx("b1", "A", "블록을 쌓았다.", ("자연탐구",))
+    text = prompts.build_review(bundle, cls=CLS, roster=[child], common=None, blocks=[block]).user_text
+    assert "그 아이에게 일어난 일(다친 곳, 받은 처치, 들은 사과)을 모두 그 아이 쪽에 쓴다" in text
