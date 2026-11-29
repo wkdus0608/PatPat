@@ -107,3 +107,29 @@ def test_particle_after_a_restored_alias_follows_the_real_names_final_consonant(
     assert one.decode(f"{one.names[peer]}이 울자 {one.names[own]}가 {one.names[peer]}을 안아 주었어요.") == (
         f"또래가 울자 ⟦C:{own}⟧이가 또래를 안아 주었어요."
     )
+
+
+def test_review_ids_written_as_name_aliases_still_point_at_the_child():
+    # R26: the review prompt shows 'I01 (C02)'; in 5 of 9 live runs the model wrote C02 where the id belongs, and every
+    # question, incident and joint event of that run was dropped
+    from app.ai import schemas
+
+    bitten, biter = "64ee8f9a-b185-4213-a7a3-45644fbab480", "3f79d947-cad9-4b33-9421-1ff728df6d25"
+    privacy = TextPrivacy([(bitten, "가상서준"), (biter, "가상도윤")], "가상교사", None)
+    privacy.encode(f"{bitten} {biter}")
+    first, second = privacy.names[bitten], privacy.names[biter]
+    question = f"{first}이가 물린 뒤 어떻게 놀았는지 알려 주세요."
+    output = {
+        "flags": [{"kind": "missing_fact", "child_ids": [first], "question": question, "options": []}],
+        "joint_events": [{"child_ids": [first, second], "facts": [
+            {"child_id": first, "fact": "친구에게 팔을 물림"}, {"child_id": second, "fact": "친구의 팔을 묾"}]}],
+        "incident_child_ids": [first, second],
+    }
+    parsed = schemas.parse_review(privacy.decode(output), {bitten, biter})
+    assert [flag["child_ids"] for flag in parsed["flags"]] == [[bitten]]
+    assert parsed["flags"][0]["question"] == f"⟦C:{bitten}⟧이가 물린 뒤 어떻게 놀았는지 알려 주세요."
+    assert parsed["incident_child_ids"] == [bitten, biter]
+    assert parsed["joint_events"][0]["facts"] == {bitten: "친구에게 팔을 물림", biter: "친구의 팔을 묾"}
+    # a token for a child who is not on the roster is still dropped
+    stranger = "11111111-2222-4333-8444-555555555555"
+    assert schemas.parse_review({"incident_child_ids": [f"⟦C:{stranger}⟧"]}, {bitten})["incident_child_ids"] == []

@@ -472,6 +472,17 @@ _INCIDENT_TONE_QUESTION = re.compile(
 )
 
 
+_ID_TOKEN = re.compile(rf"\s*{TRANSPORT}\s*")
+
+
+def _review_id(value):
+    """R26: with protected text the review prompt shows each child as 'I07 (C09)'. When the model writes the name alias
+    (C09) where an id belongs, decoding turns it into that child's name token, so read the token as the child's id."""
+    if isinstance(value, str) and (match := _ID_TOKEN.fullmatch(value)):
+        return match[1]
+    return value
+
+
 def parse_review(data: dict, valid_child_ids: set[str], *, allow_common: bool = False,
                  detail_rank: dict[str, int] | None = None) -> dict:
     """Keep well-formed class or child questions, ordered by priority."""
@@ -486,7 +497,7 @@ def parse_review(data: dict, valid_child_ids: set[str], *, allow_common: bool = 
         requested_ids = raw.get("child_ids")
         if not isinstance(requested_ids, list):
             continue
-        child_ids = [child_id for child_id in requested_ids if isinstance(child_id, str) and child_id in valid_child_ids]
+        child_ids = [child_id for child_id in map(_review_id, requested_ids) if isinstance(child_id, str) and child_id in valid_child_ids]
         if not isinstance(question, str) or not question.strip():
             continue
         # Legacy results and misclassified tone questions only mark the affected children as incidents.
@@ -509,16 +520,17 @@ def parse_review(data: dict, valid_child_ids: set[str], *, allow_common: bool = 
             continue
         facts = {}
         for item in raw.get("facts") or []:
-            if isinstance(item, dict) and item.get("child_id") in valid_child_ids and isinstance(item.get("fact"), str):
+            child_id = _review_id(item.get("child_id")) if isinstance(item, dict) else None
+            if child_id in valid_child_ids and isinstance(item.get("fact"), str):
                 fact = item["fact"].strip()
                 if not fact:
                     continue
                 # the model sometimes splits one child's side into several items; keep them all, in order (R3)
-                previous = facts.get(item["child_id"])
-                facts[item["child_id"]] = f"{previous} {fact}" if previous else fact
+                previous = facts.get(child_id)
+                facts[child_id] = f"{previous} {fact}" if previous else fact
         if len(facts) >= 2:
             events.append({"child_ids": list(facts), "facts": facts})
-    incident_ids = [child_id for child_id in (data.get("incident_child_ids") or []) if child_id in valid_child_ids]
+    incident_ids = [child_id for child_id in map(_review_id, data.get("incident_child_ids") or []) if child_id in valid_child_ids]
     incident_ids = list(dict.fromkeys([*incident_ids, *asked_incident_ids]))
     return {"flags": flags[:MAX_FLAGS], "joint_events": events, "incident_child_ids": incident_ids}
 
