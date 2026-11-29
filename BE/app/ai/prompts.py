@@ -139,21 +139,25 @@ def _wrap(text: str) -> str:
     return "<입력>\n" + text.strip() + "\n</입력>"
 
 
-def _class_info(cls: ClassCtx) -> str:
+def _class_info(cls: ClassCtx, curriculum: bool = True) -> str:
+    """curriculum=False: notice paragraphs carry no curriculum band (R24, notices have nothing to do with it)."""
+    if not curriculum:
+        return f"[반 정보]\n- 연령: {cls.age_label.strip() or '입력 없음'}\n- 호칭: {cls.term}"
     band = cls.band or "알 수 없음(교사가 연령을 입력하지 않았다. 구간을 단정하지 않는다)"
     return f"[반 정보]\n- 연령: {cls.age_label.strip() or '입력 없음'}\n- 표준보육과정 구간: {band}\n- 호칭: {cls.term}"
 
 
-def _meta(block: BlockCtx) -> str:
+def _meta(block: BlockCtx, areas: bool = True) -> str:
     place = block.place or "입력 없음"
     time_text = block.time_text or "입력 없음"
-    return f"영역: {', '.join(block.areas) or '선택 없음'}\n장소: {place}\n시간: {time_text}"
+    head = f"영역: {', '.join(block.areas) or '선택 없음'}\n" if areas else ""
+    return f"{head}장소: {place}\n시간: {time_text}"
 
 
-def _notice_meta(block: BlockCtx, fallback: BlockCtx | None = None) -> str:
+def _notice_meta(block: BlockCtx, fallback: BlockCtx | None = None, areas: bool = True) -> str:
     """Notice prompts (cross-check, per-child draft): a value copied from the common block is shown as the common
-    activity's, not as this child's (R9, EV-25)."""
-    lines = [f"영역: {', '.join(block.areas) or '선택 없음'}"]
+    activity's, not as this child's (R9, EV-25). areas=False drops the area line from a notice paragraph (R24)."""
+    lines = [f"영역: {', '.join(block.areas) or '선택 없음'}"] if areas else []
     for key, label, topic in (("place", "장소", "장소는"), ("time_text", "시간", "시간은")):
         own = None if key in block.inherited_meta else getattr(block, key)
         common = getattr(block, key) if key in block.inherited_meta else (getattr(fallback, key) if fallback else None)
@@ -373,13 +377,13 @@ def build_common(
         "- 확인된 공통 관찰로 마친다. 하원 안내나 가정 연계 문장은 쓰지 않는다.",
         "- 결과는 text 하나다.",
         "",
-        _class_info(cls),
+        _class_info(cls, curriculum=False),
         "",
         _tone(writing_examples),
         "",
         "[반 공통 블록]",
         _wrap(masked),
-        _meta(common),
+        _meta(common, areas=False),
     ]
     if shared_answers:
         lines += ["", "[교사가 확인한 반 공통 내용]"]
@@ -435,6 +439,8 @@ def build_individual(
         "[작업] 개별 단락 쓰기",
         f"{child.name}의 알림장 개별 내용을 쓴다. 반 공통 단락은 이미 있고 이 글이 그 뒤에 이어 붙는다.",
         "- 규칙 파일 '알림장 작성 가이드'와 보육 트렌드를 따른다.",
+        # R24: the guide's examples said "아이는", so most notices never named the child
+        f"- 이 아이는 처음부터 끝까지 이름({child.name})으로 부른다. '아이는', '아이가'처럼 부르지 않는다.",
         f"- 모드: {mode_line}",
         "- 입력에 없는 감정, 원인, 교사의 행동, 결과를 만들지 않는다.",
         # R15 (EV-60): a limiting "만" was smoothed away, which turned a partial part into full participation
@@ -458,7 +464,7 @@ def build_individual(
         "- 공통 단락을 다시 쓰지 말고 이 아이에 대한 내용만 쓴다.",
         *output_requirements,
         "",
-        _class_info(cls),
+        _class_info(cls, curriculum=False),
         "",
         _tone(writing_examples),
         "",
@@ -467,7 +473,7 @@ def build_individual(
         _wrap(masked_traits) if masked_traits.strip() else "입력 없음",
         "[오늘 이 아이의 입력]",
         _wrap(masked_text),
-        _notice_meta(block, common),
+        _notice_meta(block, common, areas=False),
         "[앞에 붙는 공통 단락]",
         _wrap(common_paragraph) if common_paragraph.strip() else "없음",
     ]
