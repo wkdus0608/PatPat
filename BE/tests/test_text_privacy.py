@@ -86,3 +86,24 @@ def test_journal_keeps_confirmed_utterance_used_as_learning_evidence():
     )
     uncertain = "조각을 뒤집어 다시 끼웠다. '여기 들어가네'라고 말했다고 들었으나 확인하지 못했다."
     assert "발화가 있었음" not in render_journal(data, uncertain, ("의사소통",))
+
+
+def test_particle_after_a_restored_alias_follows_the_real_names_final_consonant():
+    # R23: the model sees only 'C02', so '도윤가'·'서준는' appeared; the particle is rewritten for the real name
+    own, vowel, peer = ("64ee8f9a-b185-4213-a7a3-45644fbab480", "3f79d947-cad9-4b33-9421-1ff728df6d25",
+                        "11111111-2222-4333-8444-555555555555")
+    roster = [(own, "가상도윤"), (vowel, "가상지아"), (peer, "가상서준")]
+    privacy = TextPrivacy(roster, "가상교사", None)
+    # a wrong particle is fixed; a right one stays as written so quotes still match the teacher's memo
+    written = {"가": "이가", "이": "이", "이가": "이가", "는": "이는", "은": "은", "이는": "이는", "를": "이를",
+               "을": "을", "와": "이와", "과": "과", "랑": "이랑", "이랑": "이랑", "의": "의", "이의": "이의",
+               "에게": "에게", "이에게": "이에게", "도": "도", "라고": "이라고"}
+    for particle, expected in written.items():
+        assert privacy.decode(f"{privacy.names[own]}{particle} 웃었어요.") == f"⟦C:{own}⟧{expected} 웃었어요."
+    for particle, expected in {"이가": "가", "이": "가", "은": "는", "을": "를", "과": "와", "이랑": "랑"}.items():
+        assert privacy.decode(f"{privacy.names[vowel]}{particle} 웃었어요.") == f"⟦C:{vowel}⟧{expected} 웃었어요."
+    assert privacy.decode(f"{privacy.names[own]} 어머님") == f"⟦C:{own}⟧ 어머님"
+    one = TextPrivacy(roster, "가상교사", own)
+    assert one.decode(f"{one.names[peer]}이 울자 {one.names[own]}가 {one.names[peer]}을 안아 주었어요.") == (
+        f"또래가 울자 ⟦C:{own}⟧이가 또래를 안아 주었어요."
+    )
