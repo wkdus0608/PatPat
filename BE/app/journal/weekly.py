@@ -12,15 +12,39 @@ from app.core.errors import ApiError
 from app.journal.store import JournalStore, weekly_evidence_hash
 from app.jobs.runner import JobRunner
 from app.profile.store import ProfileStore
-from app.rules.loader import AREAS, RulesBundle
+from app.rules.loader import AREAS, RulesBundle, child_term
 
 KIND = "weekly_journal"
 MAX_ENTRIES = 20
 MAX_QUESTIONS = 3
 
 
+_PARTICLES = {"이": ("이", "가"), "가": ("이", "가"), "은": ("은", "는"), "는": ("은", "는"), "을": ("을", "를"),
+              "를": ("을", "를"), "과": ("과", "와"), "와": ("과", "와"), "이랑": ("이랑", "랑"), "랑": ("이랑", "랑")}
+
+
 def _normalized(text: str) -> str:
     return " ".join(text.split())
+
+
+def _has_final_consonant(word: str) -> bool:
+    last = word[-1:] if word else ""
+    return "가" <= last <= "힣" and (ord(last) - ord("가")) % 28 != 0
+
+
+def _replace_subject(text: str, subject: str, word: str) -> str:
+    """R21: the target child's transport token becomes `word`, with the particle the model wrote for the alias
+    re-chosen for `word` (가/이, 는/은, 를/을, 와/과, 랑/이랑)."""
+    pattern = re.compile(re.escape(subject) + r"(?:이(?=이랑|[가는를와랑]))?(이랑|[이가은는을를과와]|랑)?")
+
+    def replace(match: re.Match) -> str:
+        particle = match[1]
+        if not particle:
+            return word
+        with_consonant, without = _PARTICLES[particle]
+        return word + (with_consonant if _has_final_consonant(word) else without)
+
+    return pattern.sub(replace, text)
 
 
 class WeeklyJournal:
@@ -120,12 +144,15 @@ class WeeklyJournal:
         privacy = self.ai.text_privacy(teacher_id, None)
         source_text = [privacy.encode(_normalized(source["text"])) for source in sources]
         peer_names = self.profile.other_child_names(teacher_id, child_id)
+        child = self.profile.get_child(teacher_id, child_id)
         subject = f"⟦C:{child_id}⟧"
         subject_alias = re.compile(r"(?<![A-Za-z0-9])" + re.escape(privacy.encode(subject)) + r"(?![A-Za-z0-9])")
         seen = set()
 
-        def display(text: str) -> str:
-            return mask_names(mask_transport_peers(text, subject, "또래"), peer_names, replacement="또래")
+        def display(text: str, subject_word: str | None = None) -> str:
+            # R21: the target child's own token is never shown; the teacher sees the name, the journal 영아/유아
+            text = _replace_subject(mask_transport_peers(text, subject, "또래"), subject, subject_word or child["name"])
+            return mask_names(text, peer_names, replacement="또래")
 
         def parse(key: str, text_key: str, limit: int) -> list[dict]:
             items = result.get(key)
@@ -159,7 +186,8 @@ class WeeklyJournal:
                     item["area"] = area
                     if follow_up:
                         item["teacher_answer"] = display(source["teacher_answer"])
-                accepted.append({**item, "evidence": evidence, text_key: display(text.strip())})
+                written = display(text.strip(), child_term(source["age_band"]) if key == "entries" else None)
+                accepted.append({**item, "evidence": evidence, text_key: written})
                 if len(accepted) == limit:
                     break
             return sorted(accepted, key=lambda item: item["date"])

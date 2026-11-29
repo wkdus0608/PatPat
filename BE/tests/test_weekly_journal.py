@@ -165,3 +165,35 @@ def test_weekly_save_can_add_another_scene_on_a_date_with_existing_entries(tmp_p
         saved, = client.get(path, headers=headers).json()["days"]
         assert saved["content"] == manual + "\n\n큰 블록과 작은 블록을 나눔.\n\n또래에게 블록을 더 달라고 말함."
         assert saved["areas"] == ["의사소통", "예술경험", "자연탐구"]
+
+
+def test_target_named_in_its_own_memo_shares_one_alias_and_never_shows_the_token(tmp_path):
+    """R21: a bare child id became I01 while the name in the memo became C01, so the model asked whether the memo
+    was about the child and the raw ⟦C:…⟧ token reached the teacher."""
+    seen = {}
+
+    def choose(request):
+        source, later = request.payload["sources"]
+        alias = request.payload["child_id"]
+        seen["alias"], seen["text"] = alias, source["text"]
+        return {
+            "entries": [pick(source, source["text"], "사회관계", f"{alias}가 또래에게 역할을 묻고 {alias}는 주문을 받겠다고 말함.")],
+            "questions": [{"source_id": later["source_id"], "quote": later["text"],
+                           "question": f"{alias}가 그릇을 건넨 뒤 무엇이라고 말했나요?"}],
+        }
+
+    with running_env(tmp_path, ai_handlers={AITask.WEEKLY_JOURNAL: choose}) as env:
+        target, _ = add_children(env, ["가상아동솔", "가상아동나"])
+        session = open_session(env, "2026-11-06")
+        fill(env, session, "가상아동솔", "가상아동솔이 가상아동나에게 '손님 할래?'라고 물어 역할을 나눔.", ("사회관계",))
+        fill(env, open_session(env, "2026-11-07"), "가상아동솔", "가상아동솔이 그릇을 건넴.", ("사회관계",))
+        result = start(env, f"{V2}/children/{target}/journal")["result"]
+
+    assert seen["alias"].startswith("C") and seen["text"].startswith(seen["alias"])
+    assert "가상아동솔" not in seen["text"] and "I01" not in seen["alias"]
+    entry, = result["entries"]
+    question, = result["questions"]
+    assert entry["content"] == "영유아가 또래에게 역할을 묻고 영유아는 주문을 받겠다고 말함."
+    assert question["question"] == "가상아동솔이 그릇을 건넨 뒤 무엇이라고 말했나요?"
+    assert entry["evidence"].startswith("가상아동솔이 또래에게")
+    assert not any("⟦" in text for text in (entry["content"], entry["evidence"], question["question"], question["evidence"]))

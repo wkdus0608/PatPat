@@ -73,6 +73,7 @@ _WEEKLY_QUESTIONS = {"type": "array", "items": _weekly_item(source_id=_WEEKLY_SO
 
 _WEEKLY_INSTRUCTIONS = """선택한 아이 한 명의 주간 관찰일지에 넣을 장면을 선별하세요.
 - 활동 이름이 아니라 아이가 실제로 한 행동·말·반응을 보고 2024 개정 표준보육과정 5개 영역 중 가장 직접적인 하나에 연결하세요. 해당 연령대의 내용을 참고하세요.
+- child_id는 대상 아동의 가명입니다. 원문에 같은 가명이 나오면 그 아이가 대상 아동이므로 누구인지 묻지 마세요.
 - 공통 메모는 활동의 배경입니다. 대상 아동의 행동이 명시된 장면만 개별 관찰로 쓸 수 있습니다. 다른 아이의 일을 대상 아동에게 옮기지 마세요.
 - 구체적인 관찰과 영역의 연결이 뚜렷한 장면만 고르세요. 일과 이름, 참여 여부만 있는 메모, 단순 전달사항은 생략하고, 날짜나 영역의 빈칸을 채우지 마세요. 비슷한 장면이 반복되면 관찰이 가장 구체적인 장면을 대표로 고르세요.
 - 각 초안에 source_id와 그 장면을 뒷받침하는 원문 구절 quote를 그대로 붙이세요. 대상 아동은 이름 대신 주어를 생략하거나 영유아로 적으세요. 확인되지 않은 행동, 감정, 원인, 조치, 계획은 쓰지 마세요.
@@ -97,7 +98,8 @@ def build_weekly_journal(
         "무엇을 직접 보거나 들었는지 확인하는 짧은 질문을 최대 3개 만드세요. 근거 없는 장면이나 비어 있는 영역에 대해 질문하지 마세요. "
         "같은 장면을 초안과 질문 양쪽에 넣지 마세요."
     )
-    data = {"child_id": child_id, "sources": [{**source, "source_id": index} for index, source in enumerate(sources)]}
+    # R21: the same transport token as a name in the memo, so both become one C alias (a bare id became I01)
+    data = {"child_id": f"⟦C:{child_id}⟧", "sources": [{**source, "source_id": index} for index, source in enumerate(sources)]}
     return AIRequest(
         AITask.WEEKLY_JOURNAL, system_text(bundle),
         _WEEKLY_INSTRUCTIONS + instructions + "\n<입력>\n" + json.dumps(data, ensure_ascii=False) + "\n</입력>",
