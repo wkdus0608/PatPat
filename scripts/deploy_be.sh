@@ -1,0 +1,116 @@
+#!/bin/bash
+# Azure 인도 VM(patpat-demo-india)의 BE 배포 스크립트. 로컬에서 실행하지 않는다.
+# 쓰는 법: 아래 branch·target(배포할 커밋, GitHub에 push돼 있어야 함)·previous(현재 서버 /opt/patpat/.backend-release 값)를 바꾼 뒤
+#   az vm run-command invoke -g PATPAT-DEMO-RG -n patpat-demo-india --command-id RunShellScript --scripts @scripts/deploy_be.sh
+# 하는 일: 잠금 → 현재 릴리스 확인 → GitHub에서 clone → DB 백업(/var/backups/patpat) → DB 사본으로 리허설 → app·rules 교체 → 재시작·확인, 실패하면 자동 복구.
+# 리허설의 마이그레이션·API 확인(015_weekly_journal, weekly draft, FRIEND_LABELS)은 배포 내용에 맞게 고친다.
+# 2026-11-29 현재 서버 릴리스는 a49758c이므로 다음 배포의 previous는 a49758c...다.
+set -euo pipefail
+umask 077
+root=/opt/patpat
+be=$root/BE
+service=patpat.service
+owner=azureuser
+python_exe=$be/.venv/bin/python
+branch=ops/request-trace
+target=a49758c3b0bdbd1a531d373427c5236d14b626bc
+previous=ce7031f42473fb0353bdf051e22265755446e4e3
+short=${target:0:7}
+
+exec 9>"$root/.backend-deploy.lock"
+flock -n 9
+
+check_api() {
+  curl -fsS --max-time 8 http://127.0.0.1:8000/api/v2/openapi.json | "$python_exe" -c 'import json,sys; p=json.load(sys.stdin)["paths"]; assert "post" in p["/children/{child_id}/journal/weekly/draft"]; assert "post" in p["/sessions/{session_id}/generate"]'
+}
+
+current=$(cat "$root/.backend-release")
+if [ "$current" = "$target" ]; then check_api; echo "BACKEND_READY $target"; exit 0; fi
+if [ "$current" != "$previous" ]; then echo "Unexpected live release: $current"; exit 1; fi
+curl -fsS --max-time 8 http://127.0.0.1:8000/health >/dev/null
+
+work=$(mktemp -d "$root/.deploy-$short.XXXXXX")
+mkdir "$work/previous"
+armed=0
+rollback() {
+  rc=$?
+  trap - EXIT
+  if [ "$rc" -ne 0 ] && [ "$armed" -eq 1 ]; then
+    echo 'Validation failed; restoring the previous backend files.'
+    set +e
+    systemctl stop "$service"
+    for item in app rules; do
+      if [ -d "$work/previous/$item" ]; then
+        if [ -d "$be/$item" ]; then mv "$be/$item" "$work/failed-$item"; fi
+        mv "$work/previous/$item" "$be/$item"
+      fi
+    done
+    systemctl start "$service"
+  fi
+  exit "$rc"
+}
+trap rollback EXIT
+
+GIT_TERMINAL_PROMPT=0 git -c credential.helper= clone -q --depth=1 --branch "$branch" https://github.com/wkdus0608/PatPat.git "$work/candidate"
+test "$(git -C "$work/candidate" rev-parse HEAD)" = "$target"
+src="$work/candidate/BE"
+for item in app rules; do test -d "$be/$item" && test ! -L "$be/$item" && test -d "$src/$item"; done
+
+install -d -m 700 /var/backups/patpat
+backup=$(mktemp "/var/backups/patpat/pre-$short.XXXXXX.sqlite3")
+pid=$(systemctl show "$service" -p MainPID --value)
+test "$pid" -gt 1
+"$python_exe" - "$pid" "$backup" <<'PY'
+from pathlib import Path
+from urllib.parse import quote
+import os, sqlite3, sys
+pid, backup = sys.argv[1:]
+env = dict(entry.split(b"=", 1) for entry in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0") if b"=" in entry)
+database = Path(os.fsdecode(env.get(b"PATPAT_DATABASE_PATH", b"/opt/patpat/BE/data/patpat.sqlite3")))
+if not database.is_absolute():
+    database = Path("/opt/patpat/BE") / database
+assert database.is_file(), "Live database is missing"
+with sqlite3.connect(f"file:{quote(str(database))}?mode=ro", uri=True, timeout=10) as db:
+    with sqlite3.connect(backup, timeout=10) as copy:
+        db.backup(copy)
+        assert copy.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        assert copy.execute("SELECT 1 FROM schema_extensions WHERE name='015_weekly_journal'").fetchone()
+print("Live SQLite backup verified")
+PY
+
+# Rehearsal: the new code starts on a copy of the live database (no AI key needed)
+cp "$backup" "$work/rehearsal.sqlite3"
+(
+  cd "$src"
+  PATPAT_DATABASE_PATH="$work/rehearsal.sqlite3" PATPAT_AUDIO_PATH="$work/audio" PATPAT_AI_PROVIDER=fake \
+    PYTHONDONTWRITEBYTECODE=1 "$python_exe" - <<'PY'
+from app.main import app
+with app.state.database.connect() as connection:
+    assert connection.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    assert not connection.execute("PRAGMA foreign_key_check").fetchall()
+    assert connection.execute("SELECT 1 FROM schema_extensions WHERE name='015_weekly_journal'").fetchone()
+v2 = next(route.app for route in app.routes if getattr(route, "path", None) == "/api/v2")
+paths = v2.openapi()["paths"]
+assert "post" in paths["/children/{child_id}/journal/weekly/draft"]
+from app.ai import observations
+assert observations.FRIEND_LABELS == "friend_labels"
+print("Rehearsal on a copy of the live database completed")
+PY
+)
+rm -rf "$work/rehearsal.sqlite3" "$work/rehearsal.sqlite3-shm" "$work/rehearsal.sqlite3-wal" "$work/audio"
+
+chown -R "$owner:$(id -gn "$owner")" "$src/app" "$src/rules"
+armed=1
+systemctl stop "$service"
+for item in app rules; do mv "$be/$item" "$work/previous/$item"; mv "$src/$item" "$be/$item"; done
+systemctl start "$service"
+attempt=0
+until curl -fsS --max-time 2 http://127.0.0.1:8000/health >/dev/null 2>&1; do
+  attempt=$((attempt + 1)); test "$attempt" -lt 25; sleep 1
+done
+systemctl is-active --quiet "$service"
+check_api
+printf '%s\n' "$target" > "$work/backend-release"
+mv "$work/backend-release" "$root/.backend-release"
+armed=0
+echo "BACKEND_READY $target"
