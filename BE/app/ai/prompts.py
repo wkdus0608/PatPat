@@ -1,7 +1,7 @@
 """Prompt builders.
 
-Every call sends the same system block (the rule files) so it can be cached. Anything that
-differs per call, including the task instruction, goes into the user message after it.
+Every call of one task group (notice, journal, other) sends the same system block (its rule files) so it can
+be cached. Anything that differs per call, including the task instruction, goes into the user message after it.
 A child's prompt never contains another child's name, input, or characteristics.
 """
 import json
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from app.ai import schemas
 from app.ai.privacy import mask_names
 from app.ai.types import AIRequest, AITask
-from app.rules.loader import AREAS, RulesBundle, child_term
+from app.rules.loader import AREAS, JOURNAL_RULES, NOTICE_RULES, RulesBundle, child_term
 
 SYSTEM_PREFACE = """당신은 어린이집 보육교사가 알림장과 관찰일지를 쓰도록 돕는 도구다.
 
@@ -56,7 +56,17 @@ class ClassCtx:
         return child_term(self.band)
 
 
-def system_text(bundle: RulesBundle) -> str:
+_NOTICE_TASKS = frozenset({AITask.REVIEW, AITask.COMMON, AITask.INDIVIDUAL, AITask.REVISE})
+_JOURNAL_TASKS = frozenset({AITask.JOURNAL_COMMON, AITask.JOURNAL_INDIVIDUAL, AITask.WEEKLY_JOURNAL, AITask.JOURNAL_WORD_LAYOUT})
+
+
+def system_text(bundle: RulesBundle, task: AITask | None = None) -> str:
+    """R22: notice calls get no curriculum or journal rules, journal calls no notice or questioning rules.
+    Other tasks (area suggestion, recording extraction) keep every file. Each group's block is fixed, so it caches."""
+    if task in _NOTICE_TASKS:
+        return SYSTEM_PREFACE + "\n\n" + bundle.text_for(NOTICE_RULES)
+    if task in _JOURNAL_TASKS:
+        return SYSTEM_PREFACE + "\n\n" + bundle.text_for(JOURNAL_RULES)
     return SYSTEM_PREFACE + "\n\n" + bundle.text
 
 
@@ -101,7 +111,7 @@ def build_weekly_journal(
     # R21: the same transport token as a name in the memo, so both become one C alias (a bare id became I01)
     data = {"child_id": f"⟦C:{child_id}⟧", "sources": [{**source, "source_id": index} for index, source in enumerate(sources)]}
     return AIRequest(
-        AITask.WEEKLY_JOURNAL, system_text(bundle),
+        AITask.WEEKLY_JOURNAL, system_text(bundle, AITask.WEEKLY_JOURNAL),
         _WEEKLY_INSTRUCTIONS + instructions + "\n<입력>\n" + json.dumps(data, ensure_ascii=False) + "\n</입력>",
         _weekly_item(entries=_WEEKLY_ENTRIES, **({} if follow_up else {"questions": _WEEKLY_QUESTIONS})), data,
     )
@@ -168,7 +178,7 @@ def _tone(writing_examples: str | None) -> str:
 
 
 def _request(task: AITask, bundle: RulesBundle, user_text: str, schema: dict, payload: dict) -> AIRequest:
-    return AIRequest(task=task, system_text=system_text(bundle), user_text=user_text, schema=schema, payload=payload)
+    return AIRequest(task=task, system_text=system_text(bundle, task), user_text=user_text, schema=schema, payload=payload)
 
 
 # --- review ------------------------------------------------------------------------------------------------

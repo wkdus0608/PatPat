@@ -21,6 +21,24 @@ RULE_FILES: tuple[str, ...] = (
     "observation/examples.md",
 )
 
+# R22 (user decision): a notice tells parents what happened that day and has nothing to do with the curriculum;
+# an observation journal follows the 5 curriculum areas in a plain record style. Each call gets only its own rules.
+NOTICE_RULES: tuple[str, ...] = (
+    "common/trend.md",
+    "common/sensitive.md",
+    "common/questioning.md",
+    "notice/guide.md",
+    "notice/incident.md",
+    "notice/default_tone.md",
+)
+JOURNAL_RULES: tuple[str, ...] = (
+    "common/trend.md",
+    "common/StandardCurriculum.md",
+    "common/sensitive.md",
+    "observation/guide.md",
+    "observation/examples.md",
+)
+
 
 AREAS: tuple[str, ...] = ("신체운동·건강", "의사소통", "사회관계", "예술경험", "자연탐구")
 
@@ -32,8 +50,16 @@ class RulesError(RuntimeError):
 @dataclass(frozen=True)
 class RulesBundle:
     files: dict[str, str]
-    text: str
+    text: str  # every rule file; rules_hash identifies this whole set
     rules_hash: str
+
+    def text_for(self, names: tuple[str, ...]) -> str:
+        """The same block format as `text`, limited to the given files (still byte-identical across calls)."""
+        return _join(self.files, names)
+
+
+def _join(files: dict[str, str], names: tuple[str, ...]) -> str:
+    return "\n\n".join(f"=== 규칙 파일: {name} ===\n{files[name]}" for name in names)
 
 
 def load_rules(root: str | Path) -> RulesBundle:
@@ -55,7 +81,7 @@ def load_rules(root: str | Path) -> RulesBundle:
         files[name] = text.replace("\r\n", "\n").strip() + "\n"
     if problems:
         raise RulesError("규칙 파일 점검 실패: " + "; ".join(problems))
-    body = "\n\n".join(f"=== 규칙 파일: {name} ===\n{files[name]}" for name in RULE_FILES)
+    body = _join(files, RULE_FILES)
     return RulesBundle(files=files, text=body, rules_hash=sha256(body.encode("utf-8")).hexdigest()[:16])
 
 
