@@ -219,3 +219,19 @@ def test_a_model_that_lists_the_longest_child_first_cannot_push_out_the_shortest
         generate(env, session["session_id"])
         asked = {flag["child_ids"][0] for flag in get_session(env, session["session_id"])["flags"]}
         assert asked == {ids[name] for name in names[2:]}  # 가장 긴 두 아이(아이0, 아이1)가 빠진다
+
+
+def test_every_child_gets_a_first_question_before_any_child_gets_a_second():
+    # R27: omissions for 지아·민호·하준, two questions for the one-line input (수아), then 예린·나은; the old cap kept
+    # 수아's second question and 나은 got none, so 나은's notice ended after one sentence
+    from app.ai.schemas import cap_detail_questions
+
+    def ask(child, n=0):
+        return {"kind": "missing_fact", "child_ids": [child], "question": f"{child} {n}", "options": []}
+
+    flags = [ask("지아"), ask("민호"), ask("하준"), ask("수아", 0), ask("수아", 1), ask("예린"), ask("나은")]
+    rank = {"지아": 0, "민호": 1, "하준": 2, "수아": 3, "예린": 4, "나은": 5}
+    kept = [flag["question"] for flag in cap_detail_questions(flags, rank)]
+    assert kept == ["지아 0", "민호 0", "하준 0", "수아 0", "예린 0", "나은 0"]
+    # with room left, the second question stays
+    assert [flag["question"] for flag in cap_detail_questions(flags[3:], rank)] == ["수아 0", "수아 1", "예린 0", "나은 0"]

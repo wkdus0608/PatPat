@@ -448,20 +448,22 @@ def cap_detail_questions(flags: list[dict], rank: dict[str, int] | None = None) 
 
     남길 질문은 rank(아이 → 순위, 작을수록 먼저)로 고른다. 규칙은 하지 않은 일을 먼저, 그다음 입력이 짧은 아이부터
     묻게 하므로 모델이 나열한 순서와 무관해야 한다. rank에 없는 아이는 맨 뒤이고 같은 순위는 먼저 온 순서다.
-    남은 질문의 출력 순서는 원래 순서를 지킨다."""
+    R27: 모든 아이의 첫 질문을 순위대로 먼저 채우고, 남는 자리에 두 번째 질문을 채운다(한 아이의 두 번째 질문 때문에
+    다른 아이가 질문을 하나도 못 받으면 그 아이 알림장은 한 문장으로 끝난다). 남은 질문의 출력 순서는 원래 순서를 지킨다."""
     rank = rank or {}
     detail = [index for index, flag in enumerate(flags) if flag["kind"] == "missing_fact"]
     detail.sort(key=lambda index: (min((rank.get(child_id, len(rank)) for child_id in flags[index]["child_ids"]),
                                        default=len(rank)), index))
     keep, per_child = set(), {}
-    for index in detail:
-        child_ids = flags[index]["child_ids"]
-        if len(keep) >= MAX_DETAIL_QUESTIONS or any(per_child.get(child_id, 0) >= MAX_DETAIL_QUESTIONS_PER_CHILD
-                                                    for child_id in child_ids):
-            continue
-        keep.add(index)
-        for child_id in child_ids:
-            per_child[child_id] = per_child.get(child_id, 0) + 1
+    for round_limit in range(1, MAX_DETAIL_QUESTIONS_PER_CHILD + 1):
+        for index in detail:
+            child_ids = flags[index]["child_ids"]
+            if index in keep or len(keep) >= MAX_DETAIL_QUESTIONS or any(per_child.get(child_id, 0) >= round_limit
+                                                                         for child_id in child_ids):
+                continue
+            keep.add(index)
+            for child_id in child_ids:
+                per_child[child_id] = per_child.get(child_id, 0) + 1
     return [flag for index, flag in enumerate(flags) if flag["kind"] != "missing_fact" or index in keep]
 
 
