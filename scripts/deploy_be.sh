@@ -4,7 +4,7 @@
 #   az vm run-command invoke -g PATPAT-DEMO-RG -n patpat-demo-india --command-id RunShellScript --scripts @scripts/deploy_be.sh
 # 하는 일: 잠금 → 현재 릴리스 확인 → GitHub에서 clone → DB 백업(/var/backups/patpat) → DB 사본으로 리허설 → app·rules 교체 → 재시작·확인, 실패하면 자동 복구.
 # 리허설의 마이그레이션·API 확인(015_weekly_journal, weekly draft, FRIEND_LABELS)은 배포 내용에 맞게 고친다.
-# 2026-11-29 현재 서버 릴리스는 950105c(R20·R21)이므로 다음 배포의 previous는 950105c...다.
+# 2026-11-29 현재 서버 릴리스는 7bfa39f(R22~R28)이므로 다음 배포의 previous는 7bfa39f...다.
 set -euo pipefail
 umask 077
 root=/opt/patpat
@@ -13,8 +13,8 @@ service=patpat.service
 owner=azureuser
 python_exe=$be/.venv/bin/python
 branch=ops/request-trace
-target=950105c0f931a12a76b152f920aed5e3402a9d95
-previous=a49758c3b0bdbd1a531d373427c5236d14b626bc
+target=7bfa39f3b5e344e522ed5b78ecde16dde680b458
+previous=950105c0f931a12a76b152f920aed5e3402a9d95
 short=${target:0:7}
 
 exec 9>"$root/.backend-deploy.lock"
