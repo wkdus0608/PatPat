@@ -435,6 +435,8 @@ def build_individual(
         "[작업] 개별 단락 쓰기",
         f"{child.name}의 알림장 개별 내용을 쓴다. 반 공통 단락은 이미 있고 이 글이 그 뒤에 이어 붙는다.",
         "- 규칙 파일 '알림장 작성 가이드'와 보육 트렌드를 따른다.",
+        # R25: the guide's examples said "아이는", so most notices never named the child
+        f"- 이 아이는 처음부터 끝까지 이름({child.name})으로 부른다. '아이는', '아이가'처럼 부르지 않는다.",
         f"- 모드: {mode_line}",
         "- 입력에 없는 감정, 원인, 교사의 행동, 결과를 만들지 않는다.",
         # R15 (EV-60): a limiting "만" was smoothed away, which turned a partial part into full participation
