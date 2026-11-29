@@ -91,12 +91,14 @@ def test_the_whole_evening_from_quick_notes_to_the_journal(tmp_path):
         assert export.text.startswith("이름: 다온\n성별: 여\n생년월일: 2024-05-01\n") and export.headers["x-skipped-count"] == "0"
         assert "관찰장소: 바깥놀이터" in export.text and "관찰시간: 10:30~11:00" in export.text
 
-        # --- the cost picture: one fixed rules block shared by every call ---
+        # --- the cost picture: one fixed rules block per task group ---
         assert task_counts == {
             AITask.REVIEW: 1, AITask.COMMON: 1, AITask.INDIVIDUAL: 3, AITask.REVISE: 1,
             AITask.JOURNAL_COMMON: 1, AITask.JOURNAL_INDIVIDUAL: 3, AITask.AREAS: 1,
         }
-        assert len({call.system_text for call in fake.calls}) == 1
+        # one fixed rules block per task group (area suggestion, notice, journal) since R22
+        assert len({call.system_text for call in fake.calls}) == 3
+        assert len({call.system_text for call in fake.calls if call.task in (AITask.REVIEW, AITask.COMMON, AITask.INDIVIDUAL, AITask.REVISE)}) == 1
         assert fake.calls[0].task == AITask.AREAS and fake.calls_for(AITask.REVIEW)[0] is fake.calls[1]
         usage = client.get(f"{V2}/usage/ai", headers=auth).json()
         assert usage["totals"]["calls"] == len(fake.calls) == 11 and usage["totals"]["errors"] == 0

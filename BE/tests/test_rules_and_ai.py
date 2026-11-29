@@ -215,7 +215,7 @@ def test_json_schemas_close_every_object():
 CLS = ClassCtx("만 2세", "2세")
 
 
-def test_every_task_shares_one_byte_identical_system_block(bundle):
+def test_notice_and_journal_tasks_each_share_one_system_block_with_their_own_rules(bundle):
     child = ChildCtx("A", "다온")
     block = BlockCtx("b1", "A", "낙엽 줍기", ("자연탐구",))
     common = BlockCtx("c1", None, "낙엽놀이", ("자연탐구",))
@@ -232,10 +232,24 @@ def test_every_task_shares_one_byte_identical_system_block(bundle):
         prompts.build_weekly_journal(bundle, child_id=child.child_id, sources=[]),
         prompts.build_journal_word_layout(bundle, layout=[{"text": "관찰내용:"}], instructions="관찰내용만 채워 주세요."),
     ]
-    assert len({request.system_text for request in requests}) == 1
-    assert requests[0].system_text.startswith(prompts.SYSTEM_PREFACE)
-    assert bundle.text in requests[0].system_text
     assert {request.task for request in requests} == set(AITask)
+    groups = {
+        "notice": {AITask.REVIEW, AITask.COMMON, AITask.INDIVIDUAL, AITask.REVISE},
+        "journal": {AITask.JOURNAL_COMMON, AITask.JOURNAL_INDIVIDUAL, AITask.WEEKLY_JOURNAL, AITask.JOURNAL_WORD_LAYOUT},
+        "all": {AITask.AREAS, AITask.RECORDING_OBSERVATIONS},
+    }
+    blocks = {}
+    for name, tasks in groups.items():
+        texts = {request.system_text for request in requests if request.task in tasks}
+        assert len(texts) == 1, name  # one byte-identical block per group, so each stays cacheable
+        blocks[name] = texts.pop()
+        assert blocks[name].startswith(prompts.SYSTEM_PREFACE)
+    # R22 (user decision): a notice is what happened that day, not the curriculum; journals follow the 5 areas
+    assert "common/StandardCurriculum.md" not in blocks["notice"] and "observation/" not in blocks["notice"]
+    assert "notice/guide.md" in blocks["notice"] and "common/questioning.md" in blocks["notice"]
+    assert "notice/" not in blocks["journal"] and "common/questioning.md" not in blocks["journal"]
+    assert "common/StandardCurriculum.md" in blocks["journal"] and "observation/examples.md" in blocks["journal"]
+    assert bundle.text in blocks["all"]
 
 
 def test_only_incident_notices_are_told_about_home_requests(bundle):
