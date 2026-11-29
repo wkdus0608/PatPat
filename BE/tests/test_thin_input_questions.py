@@ -79,8 +79,8 @@ def test_review_prompt_lists_the_thin_children_only_when_asked(bundle):
     thin = [{"child_id": "A", "name": "다온", "chars": 8, "single": True}, {"child_id": "B", "name": "서윤", "chars": 13, "single": False}]
     asked = prompts.build_review(bundle, cls=CLS, roster=roster, common=None, blocks=blocks, thin_children=thin)
     assert "[얇은 입력 보충 질문]" in asked.user_text
-    assert "- A (다온): 8자, 입력 한 문장(질문 2개까지)" in asked.user_text
-    assert "- B (서윤): 13자, 입력 두 문장 이상(질문 1개)" in asked.user_text
+    assert "- A (다온): 8자\n" in asked.user_text and "질문 2개까지" not in asked.user_text
+    assert "- B (서윤): 13자" in asked.user_text and "짧다는 것만으로 묻지 않는다" in asked.user_text
     assert asked.payload["thin_children"] == thin
     assert asked.system_text == plain.system_text  # 규칙 묶음은 그대로라 캐시가 유지된다
 
