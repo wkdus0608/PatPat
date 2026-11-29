@@ -55,10 +55,15 @@ function ReviewQuestions({ flags, busy, onAnswer, onReopen, onDirty }: {
   onDirty(id: string, dirty: boolean): void;
 }) {
   const [answers, setAnswers] = useState<Record<string, string | null>>({});
+  const [current, setCurrent] = useState(0);
   // Existing sessions may still have pending area flags. Submit them as skipped.
   const questions = flags.filter(flag => flag.kind !== 'area');
   const assigningRecording = questions.some(flag => flag.kind === 'recording_scope');
-  const ready = questions.every(flag => answers[flag.flag_id] === null || answers[flag.flag_id]?.trim());
+  const done = (flag: Flag) => answers[flag.flag_id] === null || !!answers[flag.flag_id]?.trim();
+  const remaining = questions.filter(flag => !done(flag)).length;
+  const ready = remaining === 0;
+  // One question at a time; the arrows move between them and every answer is kept until the drafts are made.
+  const index = Math.min(current, Math.max(questions.length - 1, 0));
   function answer(flagId: string, value: string | null) {
     setAnswers(old => ({ ...old, [flagId]: value }));
     onDirty('questions', true);
@@ -70,7 +75,15 @@ function ReviewQuestions({ flags, busy, onAnswer, onReopen, onDirty }: {
         <Text style={workStyles.title}>작성 전에 확인할 내용</Text>
         <WorkMessage>교사가 확인한 답을 초안에 반영해요.</WorkMessage>
       </> : <WorkMessage>확인할 질문이 없어요.</WorkMessage>}
-      {questions.map((flag, index) => {
+      {questions.length > 1 && <View style={styles.questionNav}>
+        <DateArrow name="chevron-back" label="이전 질문" disabled={index === 0} onPress={() => setCurrent(index - 1)} />
+        <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={styles.questionCount}>
+          질문 {index + 1} / {questions.length}{done(questions[index]) ? ' · 답변함' : ''}
+        </Text>
+        <DateArrow name="chevron-forward" label="다음 질문" disabled={index === questions.length - 1}
+          onPress={() => setCurrent(index + 1)} />
+      </View>}
+      {questions.slice(index, index + 1).map(flag => {
         const metadata = flag.kind === 'place' || flag.kind === 'time_text';
         return (
           <View key={flag.flag_id} style={workStyles.panel}>
@@ -87,6 +100,8 @@ function ReviewQuestions({ flags, busy, onAnswer, onReopen, onDirty }: {
           </View>
         );
       })}
+      {questions.length > 1 && remaining > 0 &&
+        <WorkMessage>아직 답하지 않은 질문이 {remaining}개 있어요. 답하거나 건너뛰면 초안을 만들 수 있어요.</WorkMessage>}
       <WorkButton label={assigningRecording ? '확인하고 계속' : questions.length > 0 ? '답변하고 초안 만들기' : '초안 만들기'}
         busy={busy} disabled={!ready}
         onPress={() => onAnswer(flags.map(flag => flag.kind === 'area'
@@ -449,4 +464,6 @@ const styles = StyleSheet.create({
   presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   absentShade: { borderRadius: 17, backgroundColor: '#211D1926' },
   regenerateAction: { alignSelf: 'flex-end' },
+  questionNav: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 9 },
+  questionCount: { flex: 1, textAlign: 'center', color: colors.ink, fontSize: 15, fontWeight: '700' },
 });
