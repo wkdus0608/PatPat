@@ -62,7 +62,8 @@ def test_standalone_journal_draft_uses_alias_and_keeps_peer_generic(tmp_path):
         response = env.client.post(route, params={"protect_text": True}, headers=env.headers,
                                    json={"content": f"⟦C:{first}⟧가 ⟦C:{peer}⟧에게 블록을 건넸어요."})
         assert response.status_code == 202, response.text
-        assert response.json()["result"]["content"] == f"⟦C:{first}⟧가 또래에게 블록을 건넴."
+        # '가상하린' ends in a final consonant: the screen shows '가상하린이가' (R23)
+        assert response.json()["result"]["content"] == f"⟦C:{first}⟧이가 또래에게 블록을 건넴."
 
 
 def test_masked_peer_injury_leaves_the_teachers_action_visible():
