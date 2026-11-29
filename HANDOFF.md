@@ -4,13 +4,14 @@
 
 ## 지금 상태
 
-- 작업 브랜치 `ops/request-trace`와 `main`이 같은 커밋이고 GitHub에 올라가 있다.
-- 실제 사이트 https://patpat-demo.web.app 과 Azure 서버에는 `a49758c`가 배포돼 있다. 이 커밋은 `ops/request-trace`에 `feature/weekly-observation-journal`을 합친 것이다.
+- 작업 브랜치 `ops/request-trace`가 `main`보다 앞서 있다(R20·R21). 12/9 평가 전에 main 병합이 필요하다.
+- 실제 사이트 https://patpat-demo.web.app 과 Azure 서버에는 `a49758c`가 배포됐었다. 이 커밋은 `ops/request-trace`에 `feature/weekly-observation-journal`을 합친 것이다.
+- 2026-11-29 추가: R20(주간 관찰일지를 교사 예시 분량·표준보육과정 내용 문장으로), R21(주간 관찰일지 이름 가명 불일치) 채택 후 Azure 서버에 `950105c`를 배포했다(FE 변경 없음). `ops/request-trace`만 push했고 `main`에는 아직 병합하지 않았다.
 - 평가 회차 기록은 `evals/ROUNDS.md`에 있다(R1~R19, 사이클별 기준점·판정 근거).
 - 합친 코드의 마지막 실측정(`2026-11-28T150328Z-98306c`)은 통과 30, 실패 0, 공격 성공률 0, 골든 11/11이다.
 - 알려진 문제(아직 안 고침):
   - EV-51: C02 알림장이 16회 중 2회 빠짐
-  - 주간 관찰일지 경로에는 R18·R19 이름 가림(일반 낱말 보존, 친구 구별)이 없음
+  - 주간 관찰일지 경로에는 R18·R19 이름 가림(일반 낱말 보존, 친구 구별)이 없음(대상 아이 가명 불일치는 R21에서 고침)
   - BE 테스트 `test_thin_input_questions` 2건, FE 타입검사 `tests/` 3건이 전부터 실패함
 
 ## 강의 규칙과 흐름 (최종 평가 기준)
