@@ -308,8 +308,11 @@ def test_teacher_examples_replace_the_default_tone_and_are_capped(bundle):
 
 
 def test_unknown_class_age_is_stated_instead_of_guessed(bundle):
-    request = prompts.build_common(bundle, cls=ClassCtx("", None), common=BlockCtx("c1", None, "놀이"), all_names=[], writing_examples=None)
-    assert "알 수 없음" in request.user_text and "영유아" in request.user_text
+    # R24 기준 변경: 알림장은 표준보육과정과 관계없으므로 연령 구간은 관찰일지 프롬프트에서만 확인한다.
+    journal = prompts.build_journal_common(bundle, cls=ClassCtx("", None), text="놀이", common=BlockCtx("c1", None, "놀이"))
+    assert "알 수 없음" in journal.user_text and "영유아" in journal.user_text
+    notice = prompts.build_common(bundle, cls=ClassCtx("", None), common=BlockCtx("c1", None, "놀이"), all_names=[], writing_examples=None)
+    assert "표준보육과정 구간" not in notice.user_text and "영유아" in notice.user_text
 
 
 # --- fake client -------------------------------------------------------------------------------------------------
