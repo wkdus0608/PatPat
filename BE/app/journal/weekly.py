@@ -15,7 +15,7 @@ from app.profile.store import ProfileStore
 from app.rules.loader import AREAS, RulesBundle, child_term
 
 KIND = "weekly_journal"
-MAX_ENTRIES = 20
+MAX_ENTRIES = 1  # R32: one scene per week
 MAX_QUESTIONS = 3
 
 
@@ -187,6 +187,8 @@ class WeeklyJournal:
                     if follow_up:
                         item["teacher_answer"] = display(source["teacher_answer"])
                 written = display(text.strip(), child_term(source["age_band"]) if key == "entries" else None)
+                if key == "entries" and (label := prompts.date_label(source["date"])) not in written:
+                    written = f"{label}에는 {written}"  # R32: the paragraph says which day it is about
                 if key == "questions":  # R29: the teacher must see whose question it is
                     written = refer_by_name(written, child_id, child["name"])
                 accepted.append({**item, "evidence": evidence, text_key: written})

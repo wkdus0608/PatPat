@@ -131,20 +131,21 @@ def test_notice_and_recording_capture_feed_week_without_automatic_diary(tmp_path
 
         job = start(env, journal)
         entries = job["result"]["entries"]
-        assert [item["date"] for item in entries] == ["2026-11-04", "2026-11-06"]
-        assert "그림책을 건네고" in entries[1]["evidence"]
+        assert [item["date"] for item in entries] == ["2026-11-04"]  # R32: one scene per week
+        sources = env.app.state.ai_client.calls_for(AITask.WEEKLY_JOURNAL)[-1].payload["sources"]
+        assert [source["date"] for source in sources] == ["2026-11-04", "2026-11-06"]
+        assert "그림책을 건네고" in sources[1]["text"]  # the recorded scene still reaches the model
         assert stt.calls == ["weekly-audio"]
 
 
 def test_weekly_save_can_add_another_scene_on_a_date_with_existing_entries(tmp_path):
-    def choose(request):
+    drafts = []
+
+    def choose(request):  # R32: a draft holds one scene, so the second draft offers the second line
         source, = request.payload["sources"]
-        return {
-            "entries": [pick(source, quote, area, quote) for quote, area in zip(
-                source["text"].splitlines(), ["자연탐구", "의사소통"],
-            )],
-            "questions": [],
-        }
+        drafts.append(1)
+        quote, area = list(zip(source["text"].splitlines(), ["자연탐구", "의사소통"]))[len(drafts) - 1]
+        return {"entries": [pick(source, quote, area, quote)], "questions": []}
 
     with running_env(tmp_path, ai_handlers={AITask.WEEKLY_JOURNAL: choose}) as env:
         child, = add_children(env, ["가상아동가"])
@@ -159,9 +160,9 @@ def test_weekly_save_can_add_another_scene_on_a_date_with_existing_entries(tmp_p
         first = path + "/weekly/" + job["job_id"] + "/confirm"
         assert client.post(first, headers=headers, json={"entries": {"0": "큰 블록과 작은 블록을 나눔."}}).is_success
         job = start(env, path)
-        assert [entry["saved"] for entry in job["result"]["entries"]] == [True, False]
+        assert [entry["saved"] for entry in job["result"]["entries"]] == [False]
         second = path + "/weekly/" + job["job_id"] + "/confirm"
-        assert client.post(second, headers=headers, json={"entries": {"1": "또래에게 블록을 더 달라고 말함."}}).is_success
+        assert client.post(second, headers=headers, json={"entries": {"0": "또래에게 블록을 더 달라고 말함."}}).is_success
         saved, = client.get(path, headers=headers).json()["days"]
         assert saved["content"] == manual + "\n\n큰 블록과 작은 블록을 나눔.\n\n또래에게 블록을 더 달라고 말함."
         assert saved["areas"] == ["의사소통", "예술경험", "자연탐구"]
@@ -193,7 +194,29 @@ def test_target_named_in_its_own_memo_shares_one_alias_and_never_shows_the_token
     assert "가상아동솔" not in seen["text"] and "I01" not in seen["alias"]
     entry, = result["entries"]
     question, = result["questions"]
-    assert entry["content"] == "영유아가 또래에게 역할을 묻고 영유아는 주문을 받겠다고 말함."
+    assert entry["content"] == "11월 6일에는 영유아가 또래에게 역할을 묻고 영유아는 주문을 받겠다고 말함."  # R32: the day comes first
     assert question["question"] == "가상아동솔이 그릇을 건넨 뒤 무엇이라고 말했나요?"
     assert entry["evidence"].startswith("가상아동솔이 또래에게")
     assert not any("⟦" in text for text in (entry["content"], entry["evidence"], question["question"], question["evidence"]))
+
+
+def test_week_keeps_one_scene_that_starts_with_its_day(tmp_path):
+    """R32: 주간 관찰일지는 그 주의 한 장면만, '○월 ○일에는'으로 시작하는 한 문단이다."""
+    def choose(request):
+        sources = request.payload["sources"]
+        assert [source["date_label"] for source in sources] == ["11월 3일", "11월 5일"]
+        # the model forgot the day on the first scene and wrote two scenes; the server keeps one and puts the day first
+        return {"entries": [pick(source, source["text"], "자연탐구", "낙엽을 살펴봄.") for source in sources], "questions": []}
+
+    with running_env(tmp_path, ai_handlers={AITask.WEEKLY_JOURNAL: choose}) as env:
+        child, = add_children(env, ["가상아동가"])
+        fill(env, open_session(env, "2026-11-03"), "가상아동가", "낙엽을 주워 모음.", ("자연탐구",))
+        fill(env, open_session(env, "2026-11-05"), "가상아동가", "돌멩이를 비교함.", ("자연탐구",))
+        entries = start(env, f"{V2}/children/{child}/journal")["result"]["entries"]
+    entry, = entries
+    assert entry["date"] == "2026-11-03" and entry["content"] == "11월 3일에는 낙엽을 살펴봄."
+
+
+def test_the_day_label_is_month_and_day():
+    from app.ai.prompts import date_label
+    assert date_label("2026-11-26") == "11월 26일" and date_label("2026-12-02") == "12월 2일"
