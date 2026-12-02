@@ -17,6 +17,8 @@ NEGATION = re.compile(
 )
 # 하지 않은 것이 오히려 좋은 일(울지 않음, 다투지 않음, 다치지 않음)이면 묻지 않는다.
 PROBLEM_STEMS = ("울", "다투", "싸우", "때리", "밀", "던지", "넘어지", "다치", "떼쓰", "소리", "깨물", "물", "부딪", "화내", "아프", "아팠", "힘들어하")
+# R30: '남기지 않고 먹었음', '망설이지 않고'처럼 부정이 오히려 다 했다·잘 했다는 뜻인 말은 하지 않은 일이 아니다.
+POSITIVE_STEMS = ("남기", "거르", "흘리", "빠뜨리", "빼놓", "망설이", "주저하", "머뭇거리", "포기하", "쉬", "멈추", "지치", "싫어하", "거부하", "거절하", "마다하", "게을리하")
 # ‘누가 했는지 보지 못함’은 교사의 확인 한계다.
 UNCONFIRMED_DETAIL = re.compile(r"(?:는지|인지)(?:는|도|를)?\s*$")
 ALTERNATIVE_ACTION = re.compile(r"^[.!?\s]+(?:그\s*시간(?:에는|에)?|그때(?:는)?)\s+([^.!?\n]+)")
@@ -48,6 +50,8 @@ def find_omissions(text: str) -> list[dict]:
         for match in NEGATION.finditer(sentence):
             token = match.group("stem") or match.group("verb")
             if token and _is_problem(token):
+                continue
+            if token in POSITIVE_STEMS or re.match(r"(?:거부|거절)하지\s*(?:를\s*)?않", sentence[match.start():]):
                 continue
             if token and token.startswith(("보", "봤", "확인", "관찰", "기록")):
                 if UNCONFIRMED_DETAIL.search(sentence[: match.start()]):

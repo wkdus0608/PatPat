@@ -37,6 +37,9 @@ def test_things_the_child_did_not_do_are_found(text):
 @pytest.mark.parametrize("text", [
     "친구와 다투지 않고 잘 놀았다.", "한 번도 울지 않았다.", "넘어졌지만 다치지 않았다.", "친구를 밀지 않았다.",
     "안아 주었다.", "안전하게 놀았다.", "안녕 하고 인사했다.", "오늘은 즐겁게 놀았다.",
+    # R30: 부정이 오히려 다 했다·잘 했다는 뜻이다
+    "점심 식사를 남기지 않고 먹었음.", "점심을 남기지 않고 다 먹었어요.", "채소 반찬도 거르지 않고 먹었다.",
+    "새로운 활동도 망설이지 않고 참여했다.", "음식을 거부하지 않고 먹어 보았다.", "블록을 흘리지 않고 옮겼다.",
 ])
 def test_not_doing_something_bad_is_not_asked_about(text):
     assert find_omissions(text) == []
@@ -52,6 +55,11 @@ def test_unconfirmed_observations_are_not_things_the_child_did_not_do(unconfirme
     assert find_omissions(unconfirmed + " 간식은 먹지 않았다.") == [
         {"sentence": "간식은 먹지 않았다", "has_reason": False},
     ]
+
+
+def test_a_real_leftover_next_to_a_good_negation_is_still_found():
+    found = find_omissions("국은 남기지 않고 먹었다. 김치는 먹지 않았다.")
+    assert [item["sentence"] for item in found] == ["김치는 먹지 않았다"]
 
 
 def test_a_reason_already_in_the_input_is_marked():
