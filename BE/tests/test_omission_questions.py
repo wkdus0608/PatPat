@@ -235,3 +235,20 @@ def test_every_child_gets_a_first_question_before_any_child_gets_a_second():
     assert kept == ["지아 0", "민호 0", "하준 0", "수아 0", "예린 0", "나은 0"]
     # with room left, the second question stays
     assert [flag["question"] for flag in cap_detail_questions(flags[3:], rank)] == ["수아 0", "수아 1", "예린 0", "나은 0"]
+
+
+def test_a_question_that_does_not_name_the_child_is_rewritten_with_the_name(tmp_path):
+    """R29: '이 아이가'와 '<이름> 아이가'는 교사가 누구 일인지 알 수 없다."""
+    def model_asks(request):
+        child_id = request.payload["blocks"][0]["child_id"]
+        return {"flags": [{"kind": "missing_fact", "child_ids": [child_id],
+                           "question": "이 아이가 처음에 활동에 관심을 보이지 않은 이유를 알려 주세요.", "options": []}],
+                "joint_events": [], "incident_child_ids": []}
+
+    with running_env(tmp_path, ai_handlers={AITask.REVIEW: model_asks}) as env:
+        add_children(env, ["하준"])
+        session = open_session(env)
+        fill(env, session, "하준", "처음에는 눈사람 만들기 활동에 관심을 보이지 않았다.")
+        generate(env, session["session_id"])
+        assert [flag["question"] for flag in get_session(env, session["session_id"])["flags"]] == [
+            "하준이가 처음에 활동에 관심을 보이지 않은 이유를 알려 주세요."]

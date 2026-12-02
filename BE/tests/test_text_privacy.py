@@ -1,3 +1,5 @@
+import pytest
+
 from app.ai.types import AITask
 from app.ai.schemas import render_journal, render_notice
 from app.ai.text_privacy import TextPrivacy
@@ -133,3 +135,24 @@ def test_review_ids_written_as_name_aliases_still_point_at_the_child():
     # a token for a child who is not on the roster is still dropped
     stranger = "11111111-2222-4333-8444-555555555555"
     assert schemas.parse_review({"incident_child_ids": [f"⟦C:{stranger}⟧"]}, {bitten})["incident_child_ids"] == []
+
+
+# --- R29: 질문에는 그 아이의 이름이 있어야 한다 -----------------------------------------------------------------------
+CHILD = "11111111-2222-3333-4444-555555555555"
+
+
+@pytest.mark.parametrize("question, name, expected", [
+    ("이 아이가 처음에 활동에 관심을 보이지 않은 이유를 알려 주세요.", "하준", "하준이가 처음에 활동에 관심을 보이지 않은 이유를 알려 주세요."),
+    ("아이가 점심을 거의 먹지 않은 이유를 알려 주세요.", "서아", "서아가 점심을 거의 먹지 않은 이유를 알려 주세요."),
+    (f"⟦C:{CHILD}⟧ 아이가 퍼즐을 맞추는 모습을 알려 주세요.", "수아", "수아가 퍼즐을 맞추는 모습을 알려 주세요."),
+    ("수아 아이가 퍼즐을 어떻게 맞췄나요?", "수아", "수아가 퍼즐을 어떻게 맞췄나요?"),
+    ("그 아이의 점심 모습을 알려 주세요.", "하준", "하준이의 점심 모습을 알려 주세요."),
+    ("이 아이에게 어떻게 하셨나요?", "나은", "나은이에게 어떻게 하셨나요?"),
+    ("해당 영아는 도움을 받았나요?", "서아", "서아는 도움을 받았나요?"),
+    ("하준이가 점심을 먹지 않은 이유를 알려 주세요.", "하준", "하준이가 점심을 먹지 않은 이유를 알려 주세요."),
+    ("아이스크림을 먹었나요? 아이들은 어땠나요?", "하준", "아이스크림을 먹었나요? 아이들은 어땠나요?"),
+    ("다른 아이가 먼저 가져갔나요?", "하준", "다른 아이가 먼저 가져갔나요?"),
+])
+def test_questions_about_one_child_name_that_child(question, name, expected):
+    from app.ai.text_privacy import refer_by_name
+    assert refer_by_name(question, CHILD, name) == expected

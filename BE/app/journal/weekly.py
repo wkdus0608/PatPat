@@ -6,7 +6,7 @@ from app.ai import observations, prompts
 from app.ai.anthropic_client import NotConfiguredAIClient
 from app.ai.gateway import AIGateway
 from app.ai.privacy import mask_names
-from app.ai.text_privacy import mask_transport_peers
+from app.ai.text_privacy import mask_transport_peers, refer_by_name
 from app.ai.types import AIBadOutput
 from app.core.errors import ApiError
 from app.journal.store import JournalStore, weekly_evidence_hash
@@ -187,6 +187,8 @@ class WeeklyJournal:
                     if follow_up:
                         item["teacher_answer"] = display(source["teacher_answer"])
                 written = display(text.strip(), child_term(source["age_band"]) if key == "entries" else None)
+                if key == "questions":  # R29: the teacher must see whose question it is
+                    written = refer_by_name(written, child_id, child["name"])
                 accepted.append({**item, "evidence": evidence, text_key: written})
                 if len(accepted) == limit:
                     break

@@ -21,7 +21,7 @@ from app.ai.gateway import AIGateway
 from app.ai.lint import drop_unconfirmed_time_prefix, keep_example_emoticons, lint_notice, remove_unsourced_links
 from app.ai.privacy import mask_names, named_in, output_names
 from app.ai.prompts import BlockCtx, ChildCtx, ClassCtx
-from app.ai.text_privacy import is_protected
+from app.ai.text_privacy import is_protected, refer_by_name
 from app.ai.types import AIError
 from app.core.errors import ApiError
 from app.core.trace import carry
@@ -339,6 +339,9 @@ class PipelineService:
         )
         data = self._call(review_request, ctx).data
         review = schemas.parse_review(data, set(names), allow_common=ctx.common is not None, detail_rank=detail_rank)
+        for flag in review["flags"]:  # R29: the teacher must see whose question it is
+            if len(flag["child_ids"]) == 1:
+                flag["question"] = refer_by_name(flag["question"], flag["child_ids"][0], names[flag["child_ids"][0]])
         if omissions:
             fallback = self._omission_questions(review["flags"], omissions, names, reviewed_blocks)
             review["flags"] = schemas.cap_detail_questions([*fallback, *review["flags"]], detail_rank)

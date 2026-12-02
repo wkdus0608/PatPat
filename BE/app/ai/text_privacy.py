@@ -36,6 +36,34 @@ def attach_particle(word: str, suffix: str | None, particle: str | None) -> str:
     return _AFTER_VOWEL.get(particle, particle)
 
 
+# R29: a question about one child must name that child. The model often writes '이 아이가', '아이가' or, after the alias
+# is restored, '<이름> 아이가'. The server knows the name, so these are rewritten here with the right particle.
+_CHILD_NOUN = r"(?:아이|아동|영아|유아)"
+_CHILD_PARTICLE = r"이랑|에게|한테|이|가|은|는|을|를|의|도|와|과|만|랑"
+_WITH_CONSONANT = {"이": "이가", "가": "이가", "은": "이는", "는": "이는", "을": "이를", "를": "이를", "와": "이와", "과": "이와",
+                   "랑": "이랑", "이랑": "이랑", "에게": "이에게", "한테": "이한테", "의": "이의", "도": "이도", "만": "이만"}
+_WITHOUT_CONSONANT = {"이": "가", "가": "가", "은": "는", "는": "는", "을": "를", "를": "를", "과": "와", "이랑": "랑"}
+
+
+def refer_by_name(text: str, child_id: str, name: str) -> str:
+    """'이 아이가' / '아이가' / '<이름> 아이가' (or the name token) → the child's name with the particle that fits it."""
+    name = unicodedata.normalize("NFC", name.strip())
+    if not name:
+        return text
+    named = rf"(?:⟦C:{re.escape(child_id)}⟧|{re.escape(name)})\s*{_CHILD_NOUN}"
+    generic = rf"(?<![가-힣])(?<!다른\s)(?<!다른)(?:(?:이|그|해당|저)\s*)?{_CHILD_NOUN}"
+    pattern = re.compile(rf"(?:{named}|{generic})(?P<particle>{_CHILD_PARTICLE})?(?![가-힣])")
+
+    def replace(match: re.Match) -> str:
+        particle = match["particle"]
+        if not particle:
+            return name
+        table = _WITH_CONSONANT if has_final_consonant(name) else _WITHOUT_CONSONANT
+        return name + table.get(particle, particle)
+
+    return pattern.sub(replace, unicodedata.normalize("NFC", text))
+
+
 PEER_PARTICLES = {"을": "를", "은": "는", "과": "와"}
 _RESTORED_NAME = re.compile(TRANSPORT + r"(이(?=[를은는가와랑의도만에께라\s.,!?]|$))?([을은과])?")
 
