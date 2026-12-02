@@ -376,6 +376,8 @@ def build_common(
         "반 공통 블록을 바탕으로 알림장의 공통 단락을 쓴다. 출석한 아이 모두의 맨 앞에 같은 글이 들어가므로 아이 이름을 쓰지 않는다.",
         "- 규칙 파일 '알림장 작성 가이드'의 구성·문체와 보육 트렌드의 시선을 따른다.",
         "- 확인된 공통 관찰로 마친다. 하원 안내나 가정 연계 문장은 쓰지 않는다.",
+        # R31: the paragraph jumped between topics, and one place name ('유희실') was added that the input never had
+        "- 입력에 적힌 순서대로 하루가 이어지는 글로 쓴다. 문장끼리 '~하고', '~한 뒤', '이어서'처럼 자연스럽게 잇고, 입력에 없는 장소·방법·시간은 더하지 않는다(예: '실내 신체 활동'을 다른 장소 이름으로 바꾸지 않는다).",
         "- 결과는 text 하나다.",
         "",
         _class_info(cls),
@@ -442,7 +444,8 @@ def build_individual(
         "- 규칙 파일 '알림장 작성 가이드'와 보육 트렌드를 따른다.",
         # R25b: the guide's examples say "아이는", so most notices never named the child; the rule files stay as they
         # are because renaming their examples changed the common paragraph too (R25)
-        f"- 이 아이는 처음부터 끝까지 이름({child.name})으로 부른다. '아이는', '아이가'처럼 부르지 않는다.",
+        # R31: with a name-led sentence for every fact the paragraph read as a list; name the child where the scene starts or changes
+        f"- 이 아이는 이름({child.name})으로 부르고 '아이는', '아이가'처럼 부르지 않는다. 글을 시작할 때와 장면이 바뀔 때 이름을 쓰고, 이어지는 문장은 주어를 생략하거나 연결어로 잇는다. 문장마다 이름으로 시작하지 않는다.",
         f"- 모드: {mode_line}",
         "- 입력에 없는 감정, 원인, 교사의 행동, 결과를 만들지 않는다.",
         # R15 (EV-60): a limiting "만" was smoothed away, which turned a partial part into full participation
@@ -452,7 +455,8 @@ def build_individual(
         # R8: plain words for care facts, no honorific for what was done to the child
         "- 돌봄 사실은 보호자가 읽기 쉬운 말로 쓴다. 입력의 행정 용어를 그대로 옮기지 않는다(예: '투약함' → '약을 먹였어요'). 아이에게 한 일에는 높임말('드렸어요')을 쓰지 않는다.",
         "- 입력과 [교사가 답한 확인 질문]의 답은 모두 오늘 이 아이의 사실이다. 쓰기 전에 사실을 하나씩 세어 두고, 다 쓴 뒤 빠진 사실이 없는지 대조한다. 부위·좌우·정도처럼 입력에 있는 낱말은 흐리게 바꾸지 않고 그대로 쓴다(예: '왼쪽 무릎이 까졌다'를 '다친 곳'으로 바꾸지 않는다).",
-        "- 사실마다 한 문장 이상으로 풀어 쓴다. 한 문장에 사실이 둘 이상 들어 있으면 문장을 나누어 사실마다 따로 쓰고, 한 줄로 요약하지 않는다.",
+        # R31: "one sentence per fact" produced bullet-like notices; keep every fact but connect the sentences
+        "- 입력에 적힌 순서가 하루의 흐름이다. 순서를 바꾸지 않는다. 이웃한 같은 장면의 사실은 '~하고', '~다가', '~자', '~한 뒤' 같은 연결로 이어 읽히게 쓰고, 사실을 하나씩 떼어 나열하지 않는다. 장면이 바뀔 때는 입력에 나온 때(등원, 점심, 낮잠, 오후, 하원)나 활동 이름으로 잇는다. 입력에 없는 때·장소·방법은 만들지 않는다. 한 문장에 사실이 여럿 들어가도 빠지는 사실은 없어야 한다.",
         # R4 (EV-22): a non-incident prompt names no home request at all
         *(["- 일상 단락(text)은 관찰 사실로 마친다. 하원 안내나 가정 연계는 부드럽게 쓰는 특이사항(special_notes)에만 해당한다."]
           if incident else ["- 일상 단락(text)은 관찰 사실로 마친다."]),

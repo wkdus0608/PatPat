@@ -93,7 +93,7 @@ def test_individual_prompt_preserves_every_fact_and_keeps_short_notes_brief(bund
         recent_notices=[], writing_examples=None,
     )
     assert "빠진 사실이 없는지 대조한다" in request.user_text and "사실이 한두 개면 관찰 문장과 안내로 마친다" in request.user_text
-    assert "문장을 나누어 사실마다 따로 쓰고" in request.user_text
+    assert "사실을 하나씩 떼어 나열하지 않는다" in request.user_text and "문장마다 이름으로 시작하지 않는다" in request.user_text
     assert "- 어떻게 했나요? → 조각을 돌려 가며 끼웠다." in request.user_text
 
 
