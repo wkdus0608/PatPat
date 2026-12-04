@@ -89,6 +89,7 @@ class ChildDetailsPatch(BaseModel):
     gender: str | None = Field(default=None, max_length=10)
     birth_date: date | None = None
     classroom_id: str | None = None
+    age_months: int | None = Field(default=None, ge=0, le=120, description="오늘 기준 개월 수. 날이 지나면 서버가 자동으로 늘려 계산합니다")
 
 
 class ChildDetailsResponse(BaseModel):
@@ -98,3 +99,4 @@ class ChildDetailsResponse(BaseModel):
     gender: str | None
     birth_date: str | None
     classroom_id: str | None
+    age_months: int | None = Field(default=None, description="오늘 기준 개월 수. 입력하지 않았으면 null")

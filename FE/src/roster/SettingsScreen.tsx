@@ -13,6 +13,7 @@ import {
   type CharacteristicsEntry, type DialogAction, type RosterController, type RosterState,
 } from './controller';
 import { TEACHER_DOCUMENTS, type TeacherDocumentKind } from './teacherDocuments';
+import { ChildAgeField, ClassroomNameField } from './ChildAgeField';
 import { JournalTemplateField } from './JournalTemplateField';
 
 export interface SettingsHandle { back(): void }
@@ -40,11 +41,11 @@ function ChildRow({ child, selecting, selected, disabled, onToggle, onOpenCharac
     <View style={styles.avatar}><Ionicons name="person-outline" size={22} color={colors.ink} /></View>
     <Text style={styles.childName} testID={'settings-child-name-' + child.child_id}>{child.name}</Text>
     {selecting ? <Ionicons name={selected ? 'checkbox' : 'square-outline'} size={24} color={selected ? colors.ink : colors.muted} />
-      : <Pressable accessibilityRole="button" accessibilityLabel={child.name + ' 특성 작성'}
+      : <Pressable accessibilityRole="button" accessibilityLabel={child.name + ' 개월 수·특성 작성'}
         accessibilityState={{ disabled }} disabled={disabled} onPress={onOpenCharacteristics}
         style={({ pressed }) => [styles.characteristicsAction, disabled && styles.disabled, pressed && styles.pressed]}
         testID={'settings-child-characteristics-' + child.child_id}>
-        <Text style={styles.characteristicsActionText}>특성 작성</Text>
+        <Text style={styles.characteristicsActionText}>개월 수·특성</Text>
         <Ionicons name="chevron-forward" size={16} color={colors.ink} />
       </Pressable>}
   </>;
@@ -201,7 +202,10 @@ function SettingsContent(props: SettingsViewProps) {
       entry={entry} text={state.characteristicsDrafts.get(characteristicsChild.child_id) ?? entry.savedText ?? ''}
       dirty={isCharacteristicsDirty(state, characteristicsChild.child_id)} busy={busy} navigationBlocked={navigationBlocked}
       onBack={props.onBack} onChange={text => props.onCharacteristicsChange(characteristicsChild.child_id, text)}
-      onSave={props.onSaveCharacteristics} />;
+      onSave={props.onSaveCharacteristics}>
+      {props.templateApi && <ChildAgeField api={props.templateApi} childId={characteristicsChild.child_id}
+        childName={characteristicsChild.name} disabled={busy} />}
+    </ReferenceEditor>;
   }
   const sorted = [...state.items].sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   const selected = new Set(state.selectedIds);
@@ -217,6 +221,7 @@ function SettingsContent(props: SettingsViewProps) {
     <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.card}>
         <Text style={styles.label} testID="settings-teacher-name">{account.session.teacher.display_name} 선생님</Text>
+        {props.templateApi && <ClassroomNameField api={props.templateApi} disabled={busy || state.selecting} />}
         {(['writing_examples', 'record_format'] as const).map(kind => <Pressable key={kind}
           accessibilityRole="button" accessibilityLabel={TEACHER_DOCUMENTS[kind].title}
           accessibilityState={{ disabled: busy || state.selecting }} disabled={busy || state.selecting}

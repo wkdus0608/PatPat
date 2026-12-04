@@ -114,11 +114,34 @@ def test_classrooms_default_age_band_and_details(env):
     (child_id,) = flow_helpers.add_children(env, ["가상 아동 A"])
     url = f"/api/v2/children/{child_id}/details"
     assert env.client.get(url, headers=env.headers).json() == {
-        "child_id": child_id, "gender": None, "birth_date": None, "classroom_id": None}
+        "child_id": child_id, "gender": None, "birth_date": None, "classroom_id": None, "age_months": None}
     patched = env.client.patch(url, headers=env.headers, json={"gender": "여", "birth_date": "2024-05-12", "classroom_id": classroom_id})
-    assert patched.json() == {"child_id": child_id, "gender": "여", "birth_date": "2024-05-12", "classroom_id": classroom_id}
+    assert patched.json() == {"child_id": child_id, "gender": "여", "birth_date": "2024-05-12", "classroom_id": classroom_id,
+                              "age_months": None}
     only_gender = env.client.patch(url, headers=env.headers, json={"gender": None})
     assert only_gender.json()["gender"] is None and only_gender.json()["birth_date"] == "2024-05-12"
     assert env.client.patch(url, headers=env.headers, json={"classroom_id": "unknown"}).status_code == 404
     assert env.client.patch(url, headers=env.headers, json={"birth_date": "아님"}).status_code == 422
     assert env.client.get(url, headers=env.headers_b).status_code == 404
+
+
+def test_child_age_in_months_is_kept_with_its_day_and_counts_up(env, monkeypatch):
+    """2026-12-04: the first setup takes a name and an age in months only (teachers rarely know birth dates)."""
+    from datetime import date
+
+    from app.core import timeutil
+    from app.profile import store as profile_store
+
+    (child_id,) = flow_helpers.add_children(env, ["가상 아동 A"])
+    url = f"/api/v2/children/{child_id}/details"
+    monkeypatch.setattr(profile_store, "today_kst", lambda: date(2026, 12, 4))
+    saved = env.client.patch(url, headers=env.headers, json={"age_months": 26})
+    assert saved.status_code == 200 and saved.json()["age_months"] == 26
+    assert saved.json()["gender"] is None  # other fields untouched
+    assert env.app.state.services.profile.age_months(child_id, "2027-02-03") == 27
+    assert env.app.state.services.profile.age_months(child_id, "2027-02-04") == 28
+    assert timeutil.age_months_on(26, "2026-12-04", "2026-11-04") == 25
+    assert env.client.patch(url, headers=env.headers, json={"age_months": 121}).status_code == 422
+    assert env.client.patch(url, headers=env.headers, json={"age_months": -1}).status_code == 422
+    cleared = env.client.patch(url, headers=env.headers, json={"age_months": None})
+    assert cleared.json()["age_months"] is None and env.app.state.services.profile.age_months(child_id) is None

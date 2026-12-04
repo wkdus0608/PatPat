@@ -104,7 +104,7 @@ def put_characteristics(
 @profile_router.get(
     "/children/{child_id}/details",
     response_model=ChildDetailsResponse,
-    summary="아동 성별·생년월일·반 조회",
+    summary="아동 성별·생년월일·개월 수·반 조회",
 )
 def get_child_details(child_id: str, teacher: CurrentTeacher, store: StoreDependency) -> ChildDetailsResponse:
     _own_child(store, teacher.teacher_id, child_id)
@@ -114,7 +114,7 @@ def get_child_details(child_id: str, teacher: CurrentTeacher, store: StoreDepend
 @profile_router.patch(
     "/children/{child_id}/details",
     response_model=ChildDetailsResponse,
-    summary="아동 성별·생년월일·반 수정",
+    summary="아동 성별·생년월일·개월 수·반 수정",
     description="보낸 필드만 바꿉니다. null을 보내면 해당 값을 지웁니다.",
 )
 def patch_child_details(

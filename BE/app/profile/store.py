@@ -2,7 +2,7 @@
 import json
 
 from app.core.database import Database
-from app.core.timeutil import new_id, now_iso
+from app.core.timeutil import age_months_on, new_id, now_iso, today_kst
 
 
 class ProfileStore:
@@ -62,6 +62,14 @@ class ProfileStore:
             ).fetchone()
         return dict(row) if row else None
 
+    def age_months(self, child_id: str, on: str | None = None) -> int | None:
+        """The child's age in months on `on` (ISO date, default today), or None when the teacher has not entered it."""
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT age_months, age_months_as_of FROM child_profiles WHERE child_id=?", (child_id,)
+            ).fetchone()
+        return age_months_on(row["age_months"], row["age_months_as_of"], on) if row else None
+
     def other_child_names(self, teacher_id: str, child_id: str) -> list[str]:
         with self.database.connect() as connection:
             rows = connection.execute(
@@ -92,12 +100,14 @@ class ProfileStore:
     def get_details(self, child_id: str) -> dict:
         with self.database.connect() as connection:
             row = connection.execute(
-                "SELECT gender, birth_date, classroom_id FROM child_profiles WHERE child_id=?", (child_id,)
+                "SELECT gender, birth_date, classroom_id, age_months, age_months_as_of FROM child_profiles WHERE child_id=?",
+                (child_id,),
             ).fetchone()
         return {
             "gender": row["gender"] if row else None,
             "birth_date": row["birth_date"] if row else None,
             "classroom_id": row["classroom_id"] if row else None,
+            "age_months": age_months_on(row["age_months"], row["age_months_as_of"]) if row else None,
         }
 
     def update_details(self, child_id: str, changes: dict) -> dict:
@@ -110,6 +120,12 @@ class ProfileStore:
             for key, value in allowed.items():
                 connection.execute(
                     f"UPDATE child_profiles SET {key}=?, updated_at=? WHERE child_id=?", (value, stamp, child_id)
+                )
+            if "age_months" in changes:  # kept with today's date so the age counts up by itself
+                months = changes["age_months"]
+                connection.execute(
+                    "UPDATE child_profiles SET age_months=?, age_months_as_of=?, updated_at=? WHERE child_id=?",
+                    (months, None if months is None else today_kst().isoformat(), stamp, child_id),
                 )
         return self.get_details(child_id)
 

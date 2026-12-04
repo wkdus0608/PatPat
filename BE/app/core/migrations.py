@@ -379,6 +379,15 @@ MIGRATIONS: tuple[tuple[str, str], ...] = (
         );
         """,
     ),
+    (
+        # 2026-12-04 mentor feedback: teachers know a child's age in months, not the birth date. The months are kept
+        # with the day they were entered, so the age keeps counting up.
+        "016_child_age_months",
+        """
+        ALTER TABLE child_profiles ADD COLUMN age_months INTEGER CHECK(age_months IS NULL OR age_months BETWEEN 0 AND 120);
+        ALTER TABLE child_profiles ADD COLUMN age_months_as_of TEXT;
+        """,
+    ),
 )
 
 

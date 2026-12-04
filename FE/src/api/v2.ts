@@ -18,6 +18,8 @@ export interface Classroom {
 export interface ChildDetails {
   gender: string | null;
   birth_date: string | null;
+  /** 오늘 기준 개월 수(서버가 입력한 날부터 자동으로 늘려 계산). 모르면 null. */
+  age_months?: number | null;
 }
 
 export interface Block {
@@ -277,7 +279,7 @@ export function createV2Api(baseUrl: string, token: string | null, unauthorized?
     saveCharacteristics: (childId: string, text: string) =>
       send<void>('/children/' + id(childId) + '/characteristics', 'PUT', { text }),
     childDetails: (childId: string) => send<ChildDetails>('/children/' + id(childId) + '/details'),
-    saveChildDetails: (childId: string, details: ChildDetails) =>
+    saveChildDetails: (childId: string, details: Partial<ChildDetails>) =>
       send<ChildDetails>('/children/' + id(childId) + '/details', 'PATCH', details),
     teacherDocument: async (kind: TeacherDocumentKind) =>
       (await send<{ text: string | null }>('/teacher/documents/' + kind)).text,

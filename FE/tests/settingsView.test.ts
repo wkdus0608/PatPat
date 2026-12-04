@@ -130,7 +130,7 @@ test('each normal child row has a characteristics action hidden during deletion 
   for (const id of ['A', 'B', 'Z']) {
     assert.equal(disabled(html, 'settings-child-characteristics-' + id), false);
   }
-  assert.ok(tag(html, 'settings-child-characteristics-A').includes('aria-label="가람가상 특성 작성"'));
+  assert.ok(tag(html, 'settings-child-characteristics-A').includes('aria-label="가람가상 개월 수·특성 작성"'));
   assert.ok(!render({ selecting: true, selectedIds: ['A'] }).includes('settings-child-characteristics-'));
   assert.ok(!render({ selecting: true, selectedIds: ['A'], confirming: true }).includes('settings-child-characteristics-'));
   for (const patch of [{ loading: true }, { saving: true }, { loaded: false }]) {

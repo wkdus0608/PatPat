@@ -1,25 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { errorMessage, type Child } from '../api/client';
-import type { ChildDetails, Classroom, OnboardingStep, V2Api, WritingPreferences } from '../api/v2';
-import { DatePicker, todayDate } from '../ui/DatePicker';
+import { errorMessage } from '../api/client';
+import type { OnboardingStep, V2Api } from '../api/v2';
 import { colors } from '../ui/theme';
-import { WorkButton, WorkChoice, WorkField, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
+import { WorkButton, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
 import type { Account } from './controller';
-import { moveStep } from './onboardingSteps';
-import { emptyPresetLines, parsePreferenceLines, PreferenceFields, preferenceLines } from '../writing/WritingPreferences';
-
-const titles = ['반 정보', '아동 명단', '아이별 특성', '내 말투 알려주기'];
-type Profile = ChildDetails & { characteristics: string };
-type SetupData = {
-  classroom?: Classroom;
-  children?: Child[];
-  profiles?: Record<string, Profile>;
-  example?: string;
-  preferences?: WritingPreferences;
-};
+import { emptyRow, parseMonths, pastedRows, rosterProblem, type RosterRow } from './rosterRows';
 
 function SetupFrame({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
@@ -46,7 +34,7 @@ export function OnboardingGate({ account, api, children }: { account: Account; a
   }, [api, attempt]);
 
   if (step === 5) return children;
-  if (step !== null) return <SetupStep key={step} step={step} account={account} api={api} onAdvance={setStep} />;
+  if (step !== null) return <RosterSetup account={account} api={api} onDone={() => setStep(5)} />;
   return (
     <SetupFrame>
       <Text style={workStyles.heading}>첫 설정</Text>
@@ -59,127 +47,83 @@ export function OnboardingGate({ account, api, children }: { account: Account; a
   );
 }
 
-function SetupStep({ step, account, api, onAdvance }: {
-  step: Exclude<OnboardingStep, 5>; account: Account; api: V2Api; onAdvance(step: OnboardingStep): void;
-}) {
-  const [baseline, setBaseline] = useState<SetupData | null>(null);
-  const [room, setRoom] = useState<Classroom | null>(null);
-  const [children, setChildren] = useState<Child[]>([]);
-  const [name, setName] = useState('');
-  const [profiles, setProfiles] = useState<Record<string, Profile>>({});
-  const [example, setExample] = useState('');
-  const [exampleExpanded, setExampleExpanded] = useState(false);
-  const [preferences, setPreferences] = useState(emptyPresetLines);
+/**
+ * 첫 설정은 한 화면이다(2026-12-04 멘토 피드백: 설정이 길면 교사가 시작하기 전에 떠난다).
+ * 아이 이름과 개월 수만 받는다. 반 이름·장소·시간·말투·특성은 설정 화면에서 필요한 교사만 넣는다.
+ */
+function RosterSetup({ account, api, onDone }: { account: Account; api: V2Api; onDone(): void }) {
+  const [rows, setRows] = useState<RosterRow[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const action = useWorkAction();
   const token = account.session.token;
   const legacy = account.api;
   const unauthorized = account.unauthorized;
-  const { height } = useWindowDimensions();
 
   useEffect(() => {
     let current = true;
     setLoadError(null);
-    async function load(): Promise<SetupData> {
-      if (step === 1) {
-        const [classrooms, preferences] = await Promise.all([api.classrooms(), api.writingPreferences()]);
-        return { classroom: classrooms[0], preferences };
-      }
-      if (step === 4) return { example: await api.teacherDocument('writing_examples') ?? '' };
+    async function load(): Promise<RosterRow[]> {
       const children = await legacy.listChildren(token);
-      if (step === 2) return { children };
-      const entries = await Promise.all(children.map(async child => {
-        const [details, characteristics] = await Promise.all([
-          api.childDetails(child.child_id), api.characteristics(child.child_id),
-        ]);
-        return [child.child_id, { ...details, characteristics: characteristics ?? '' }] as const;
-      }));
-      return { children, profiles: Object.fromEntries(entries) };
+      if (!children.length) return [emptyRow(), emptyRow(), emptyRow()];
+      const details = await Promise.all(children.map(child => api.childDetails(child.child_id)));
+      return children.map((child, index) => {
+        const months = details[index].age_months;
+        const saved = months === null || months === undefined ? '' : String(months);
+        return { key: child.child_id, childId: child.child_id, name: child.name, months: saved, savedMonths: saved };
+      });
     }
-    void load().then(data => {
-      if (!current) return;
-      setBaseline(data);
-      setRoom(data.classroom ?? null);
-      setChildren(data.children ?? []);
-      setProfiles(data.profiles ?? {});
-      setExample(data.example ?? '');
-      setPreferences(data.preferences ? preferenceLines(data.preferences) : emptyPresetLines);
-    }).catch(error => {
+    void load().then(value => { if (current) setRows(value); }).catch(error => {
       if (!current) return;
       unauthorized(error);
       setLoadError(errorMessage(error));
     });
     return () => { current = false; };
-  }, [step, api, legacy, token, unauthorized, attempt]);
+  }, [api, legacy, token, unauthorized, attempt]);
 
-  async function addChild() {
-    if (!name.trim()) return false;
-    const child = await legacy.createChild(token, name.trim()).catch(error => {
-      unauthorized(error);
-      throw error;
+  function change(key: string, patch: Partial<RosterRow>) {
+    setRows(items => items?.map(row => row.key === key ? { ...row, ...patch } : row) ?? null);
+  }
+
+  function changeName(row: RosterRow, text: string) {
+    const pasted = pastedRows(text);
+    if (!pasted) { change(row.key, { name: text }); return; }
+    // 여러 줄을 붙여 넣으면 한 줄에 한 명씩 칸을 나눈다('하준 26'이면 개월 수도 채운다).
+    // 한 명만 적고 줄을 바꾸면(엔터) 마지막 칸일 때 빈 칸을 하나 더 만든다.
+    setRows(items => {
+      if (!items) return items;
+      const index = items.findIndex(item => item.key === row.key);
+      const created = pasted.map(({ name, months }) => ({ ...emptyRow(), name, months }));
+      const [first, ...rest] = created;
+      const replaced = first ? { ...items[index], name: first.name, months: first.months || items[index].months }
+        : { ...items[index], name: '' };
+      const extra = rest.length === 0 && index === items.length - 1 ? [emptyRow()] : rest;
+      return [...items.slice(0, index), replaced, ...extra, ...items.slice(index + 1)];
     });
-    setChildren(items => [...items, child]);
-    setName('');
-    return true;
   }
 
-  async function advance(skip = false) {
-    if (!skip) {
-      if (step === 1) {
-        if (!room?.name.trim()) {
-          action.setError('반 이름을 입력해 주세요.');
-          return;
-        }
-        await api.saveWritingPreferences(parsePreferenceLines(preferences));
-        await api.saveClassroom({ classroom_id: room.classroom_id, name: room.name.trim() });
+  async function save(current: RosterRow[]) {
+    const problem = rosterProblem(current);
+    if (problem) { action.setError(problem); return; }
+    for (const row of current) {
+      const months = parseMonths(row.months);
+      if (row.childId) {
+        if (row.months.trim() !== row.savedMonths) await api.saveChildDetails(row.childId, { age_months: months ?? null });
+        continue;
       }
-      if (step === 2) {
-        if (!await addChild() && children.length === 0) {
-          action.setError('아동을 한 명 이상 등록해 주세요.');
-          return;
-        }
-      }
-      if (step === 3) {
-        for (const child of children) {
-          const value = profiles[child.child_id];
-          const before = baseline?.profiles?.[child.child_id];
-          const gender = value.gender?.trim() || null;
-          const birth_date = value.birth_date?.trim() || null;
-          if (gender !== before?.gender || birth_date !== before?.birth_date) {
-            await api.saveChildDetails(child.child_id, { gender, birth_date });
-          }
-          if (value.characteristics !== before?.characteristics) {
-            await api.saveCharacteristics(child.child_id, value.characteristics);
-          }
-        }
-      }
-      if (step === 4 && example !== baseline?.example) await api.saveTeacherDocument('writing_examples', example);
-    }
-    await api.saveOnboarding((step + 1) as OnboardingStep); // 서버에는 가장 멀리 간 단계가 남는다
-    onAdvance(moveStep(step, 1));
-  }
-
-  // 이전 단계로 돌아가기 전에 지금 입력한 내용을 저장한다(비어 있거나 틀려도 막지 않고, 쓸 수 있는 것만 저장).
-  async function goBack() {
-    if (step === 2) await addChild().catch(() => false);
-    if (step === 3) {
-      for (const child of children) {
-        const value = profiles[child.child_id];
-        const before = baseline?.profiles?.[child.child_id];
-        if (!value) continue;
-        const gender = value.gender?.trim() || null;
-        const birth_date = value.birth_date?.trim() || null;
-        if (gender !== before?.gender || birth_date !== before?.birth_date) await api.saveChildDetails(child.child_id, { gender, birth_date });
-        if (value.characteristics !== before?.characteristics) await api.saveCharacteristics(child.child_id, value.characteristics);
+      const name = row.name.trim();
+      if (!name) continue;
+      const child = await legacy.createChild(token, name).catch(error => { unauthorized(error); throw error; });
+      // 다음에 실패해도 같은 아이를 두 번 만들지 않게, 만든 아이는 바로 기존 아이로 바꿔 둔다.
+      setRows(items => items?.map(item => item.key === row.key
+        ? { ...item, childId: child.child_id, key: child.child_id } : item) ?? null);
+      if (months !== null && months !== undefined) {
+        await api.saveChildDetails(child.child_id, { age_months: months });
+        setRows(items => items?.map(item => item.key === child.child_id ? { ...item, savedMonths: String(months) } : item) ?? null);
       }
     }
-    if (step === 4 && example !== baseline?.example) await api.saveTeacherDocument('writing_examples', example);
-    onAdvance(moveStep(step, -1));
-  }
-
-  function changeProfile(childId: string, change: Partial<Profile>) {
-    setProfiles(values => ({ ...values, [childId]: { ...values[childId], ...change } }));
+    await api.saveOnboarding(5);
+    onDone();
   }
 
   return (
@@ -189,65 +133,45 @@ function SetupStep({ step, account, api, onAdvance }: {
         <WorkButton label="로그아웃" secondary disabled={action.busy || account.busy}
           onPress={() => { void account.logout(); }} />
       </View>
-      <Text style={workStyles.hint}>첫 설정 {step}/4</Text>
-      <Text style={workStyles.heading}>{titles[step - 1]}</Text>
+      <Text style={workStyles.hint}>첫 설정</Text>
+      <Text style={workStyles.heading}>우리 반 아이들</Text>
+      <WorkMessage>아이 이름과 개월 수만 적으면 바로 시작할 수 있어요. 개월 수는 아이 나이에 맞는 글을 쓰는 데 써요.
+        모르면 비워 두고 나중에 설정에서 넣어도 돼요.</WorkMessage>
       {loadError ? <>
         <WorkMessage error>{loadError}</WorkMessage>
         <WorkButton label="다시 시도" onPress={() => setAttempt(value => value + 1)} />
-      </> : !baseline ? <ActivityIndicator color={colors.ink} accessibilityLabel="설정 불러오는 중" /> : <>
-        {step === 1 && room && <View style={workStyles.panel}>
-          <WorkField label="반 이름" value={room.name} maxLength={100} editable={!action.busy}
-            onChangeText={value => setRoom({ ...room, name: value })} />
-          <Text style={workStyles.title}>자주 쓰는 장소·시간</Text>
-          <PreferenceFields value={preferences} onChange={setPreferences} disabled={action.busy} />
-        </View>}
-        {step === 2 && <View style={workStyles.panel}>
-          <WorkMessage>알림장과 관찰일지를 작성할 아이를 등록해 주세요.</WorkMessage>
-          {children.map(child => <Text key={child.child_id} style={workStyles.body}>{child.name}</Text>)}
-          <WorkField label="아동 이름" value={name} maxLength={80} editable={!action.busy}
-            onChangeText={setName} onSubmitEditing={() => { void action.run(async () => { await addChild(); }); }} />
-          <WorkButton label="아동 추가" secondary disabled={action.busy || !name.trim()}
-            onPress={() => { void action.run(async () => { await addChild(); }); }} />
-        </View>}
-        {step === 3 && <>
-          <WorkMessage>기록에 참고할 특성이 있다면 알려주세요. 비워 두어도 됩니다.</WorkMessage>
-          {children.map(child => {
-            const value = profiles[child.child_id];
-            return <View key={child.child_id} style={workStyles.panel}>
-              <Text style={workStyles.title}>{child.name}</Text>
-              <Text style={workStyles.label}>성별</Text>
-              <View accessibilityRole="radiogroup" accessibilityLabel={child.name + ' 성별'} style={workStyles.row}>
-                {(['남', '여'] as const).map(gender => <WorkChoice key={gender} label={gender}
-                  selected={value.gender === gender} disabled={action.busy}
-                  onPress={() => changeProfile(child.child_id, { gender: value.gender === gender ? null : gender })} />)}
-              </View>
-              <DatePicker label={child.name + ' 생년월일'} value={value.birth_date} max={todayDate()} years
-                disabled={action.busy} onChange={birth_date => changeProfile(child.child_id, { birth_date })} />
-              <WorkField label={child.name + ' 특성'} value={value.characteristics} multiline maxLength={20000}
-                editable={!action.busy} onChangeText={characteristics => changeProfile(child.child_id, { characteristics })} />
-            </View>;
-          })}
-        </>}
-        {step === 4 && <View style={workStyles.panel}>
-          <WorkMessage>선생님이 직접 쓴 문장을 넣으면 말투를 참고해요.</WorkMessage>
-          <WorkField label="알림장 예시" value={example} onChangeText={setExample} multiline maxLength={20000}
-            style={[styles.exampleInput, { height: exampleExpanded ? Math.max(200, height - 200) : 90 }]}
-            inputAccessory={<Pressable accessibilityRole="button" accessibilityLabel={exampleExpanded ? '원래 크기' : '전체화면'}
-              accessibilityState={{ expanded: exampleExpanded, disabled: action.busy }} disabled={action.busy}
-              onPress={() => setExampleExpanded(value => !value)}
-              style={({ pressed }) => [styles.exampleControl, action.busy && workStyles.disabled, pressed && workStyles.pressed]}>
-              <Ionicons accessible={false} name={exampleExpanded ? 'contract-outline' : 'resize-outline'}
-                size={21} color={colors.ink} />
+      </> : !rows ? <ActivityIndicator color={colors.ink} accessibilityLabel="명단 불러오는 중" /> : <>
+        <View style={workStyles.panel}>
+          <View style={styles.rowHeader}>
+            <Text style={[workStyles.label, styles.nameColumn]}>이름</Text>
+            <Text style={[workStyles.label, styles.monthsColumn]}>개월 수</Text>
+            <View style={styles.removeColumn} />
+          </View>
+          {rows.map((row, index) => <View key={row.key} style={styles.row}>
+            {row.childId
+              ? <Text style={[workStyles.body, styles.nameColumn, styles.savedName]}>{row.name}</Text>
+              : <TextInput accessibilityLabel={'아이 ' + (index + 1) + ' 이름'} value={row.name} maxLength={2000}
+                placeholder={index === 0 ? '예: 하준' : '이름'} placeholderTextColor={colors.muted} editable={!action.busy}
+                multiline numberOfLines={1} scrollEnabled={false} onChangeText={text => changeName(row, text)}
+                style={[workStyles.input, styles.nameColumn, styles.nameInput]} />}
+            <TextInput accessibilityLabel={(row.name.trim() || '아이 ' + (index + 1)) + ' 개월 수'} value={row.months}
+              placeholder={index === 0 ? '예: 26' : '개월'} placeholderTextColor={colors.muted} keyboardType="number-pad"
+              maxLength={5} editable={!action.busy} onChangeText={months => change(row.key, { months })}
+              style={[workStyles.input, styles.monthsColumn]} />
+            {row.childId ? <View style={styles.removeColumn} /> : <Pressable accessibilityRole="button"
+              accessibilityLabel={'아이 ' + (index + 1) + ' 칸 지우기'} disabled={action.busy}
+              onPress={() => setRows(items => items?.filter(item => item.key !== row.key) ?? null)}
+              style={({ pressed }) => [styles.removeColumn, styles.remove, pressed && workStyles.pressed]}>
+              <Ionicons name="close" size={20} color={colors.muted} />
             </Pressable>}
-            editable={!action.busy} placeholder="이전에 작성한 알림장 문장을 붙여 넣어주세요." />
-        </View>}
+          </View>)}
+          <WorkButton label="+ 아이 추가" secondary disabled={action.busy}
+            onPress={() => setRows(items => [...(items ?? []), emptyRow()])} />
+          <WorkMessage>여러 명을 한 번에 붙여 넣을 수도 있어요. 한 줄에 한 명씩 '하준 26'처럼 이름 뒤에 개월 수를 적어 주세요.</WorkMessage>
+        </View>
         {action.error && <WorkMessage error>{action.error}</WorkMessage>}
-        <WorkButton label={step === 4 ? '일지 작성 시작' : '다음'} busy={action.busy}
-          disabled={account.busy} onPress={() => { void action.run(() => advance()); }} />
-        {step >= 3 && <WorkButton label="건너뛰기" secondary disabled={action.busy || account.busy}
-          onPress={() => { void action.run(() => advance(true)); }} />}
-        {step >= 2 && <WorkButton label="이전" secondary disabled={action.busy || account.busy}
-          onPress={() => { void action.run(() => goBack()); }} />}
+        <WorkButton label="시작하기" busy={action.busy} disabled={account.busy}
+          onPress={() => { void action.run(() => save(rows)); }} />
       </>}
     </SetupFrame>
   );
@@ -258,7 +182,13 @@ const styles = StyleSheet.create({
   scroll: { alignItems: 'center', flexGrow: 1 },
   frame: { maxWidth: 540, width: '100%', paddingHorizontal: 22, gap: 14 },
   brand: { color: colors.ink, fontSize: 24, fontWeight: '800' },
-  exampleInput: { paddingRight: 55 },
-  exampleControl: { position: 'absolute', top: 3, right: 3, width: 44, height: 44, borderRadius: 10,
-    alignItems: 'center', justifyContent: 'center' },
+  rowHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  nameColumn: { flex: 1 },
+  monthsColumn: { width: 88 },
+  removeColumn: { width: 36 },
+  remove: { height: 44, alignItems: 'center', justifyContent: 'center' },
+  savedName: { paddingHorizontal: 4 },
+  // multiline only so a pasted list keeps its line breaks; it still looks like one line
+  nameInput: { height: 44, textAlignVertical: 'center' },
 });
