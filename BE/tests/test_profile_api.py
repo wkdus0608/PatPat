@@ -134,7 +134,9 @@ def test_child_age_in_months_is_kept_with_its_day_and_counts_up(env, monkeypatch
 
     (child_id,) = flow_helpers.add_children(env, ["가상 아동 A"])
     url = f"/api/v2/children/{child_id}/details"
+    # Pin "today" in both places that read it, so the test does not depend on the day it runs.
     monkeypatch.setattr(profile_store, "today_kst", lambda: date(2026, 12, 4))
+    monkeypatch.setattr(timeutil, "today_kst", lambda: date(2026, 12, 4))
     saved = env.client.patch(url, headers=env.headers, json={"age_months": 26})
     assert saved.status_code == 200 and saved.json()["age_months"] == 26
     assert saved.json()["gender"] is None  # other fields untouched
