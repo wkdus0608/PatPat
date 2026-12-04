@@ -1,6 +1,8 @@
 """Writing sessions: one per teacher, classroom, and day, with one input block per child plus a common block."""
 import json
 
+from app.ai import observations
+from app.ai.omissions import find_omissions
 from app.core.database import Database
 from app.core.errors import ApiError
 from app.core.timeutil import new_id, now_iso
@@ -8,6 +10,8 @@ from app.profile.store import ProfileStore
 from app.rules.loader import AREAS
 
 EDITABLE_STATUSES = ("writing", "failed", "reviewing")
+# 교사가 글로 직접 답하는 질문. 입력으로 돌아가면 답을 그 아이의 메모(반 공통 질문이면 공통 메모) 끝에 붙인다.
+FOLDED_KINDS = ("missing_fact", "conflict", "unresolved", "ambiguous")
 
 
 def _not_found(message: str = "작성 세션을 찾을 수 없습니다.") -> ApiError:
@@ -264,6 +268,11 @@ class SessionStore:
             )
 
     def reopen_review(self, teacher_id: str, session_id: str) -> None:
+        """Go back to the notes from the questions or from the drafts (2026-12-04: teachers fix mistakes or add more).
+
+        From the questions nothing was answered yet, so the questions are just dropped. From the drafts the answers are
+        put into the notes first, so the teacher sees them and the next round still has them. The drafts stay as they
+        are until the teacher makes them again."""
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             session = connection.execute(
@@ -271,14 +280,124 @@ class SessionStore:
             ).fetchone()
             if session is None:
                 raise _not_found()
-            if session["status"] != "asking":
-                raise ApiError(status_code=409, code="NOT_ASKING", message="질문 단계에서만 입력으로 돌아갈 수 있어요.",
+            if session["status"] not in ("asking", "reviewing"):
+                raise ApiError(status_code=409, code="NOT_ASKING", message="질문이나 초안 단계에서만 입력으로 돌아갈 수 있어요.",
                                details={"status": session["status"]})
+            if session["status"] == "reviewing":
+                busy = connection.execute(
+                    "SELECT 1 FROM jobs WHERE ref_id LIKE ? AND status IN ('queued','running') UNION ALL "
+                    "SELECT 1 FROM recording_drafts WHERE session_id=? AND stage NOT IN ('done','failed','dismissed') LIMIT 1",
+                    (session_id + ":%", session_id),
+                ).fetchone()
+                if busy:
+                    raise ApiError(status_code=409, code="SESSION_BUSY",
+                                   message="알림장을 다시 쓰는 중이에요. 끝난 뒤에 입력을 고쳐 주세요.")
+                self._fold_answers(connection, session_id)
             connection.execute("DELETE FROM review_flags WHERE session_id=?", (session_id,))
             connection.execute(
                 "UPDATE writing_sessions SET status='writing', error_code=NULL, updated_at=? WHERE session_id=?",
                 (now_iso(), session_id),
             )
+
+    def fold_leftover_answers(self, teacher_id: str, session_id: str) -> None:
+        """Before making the drafts again after a failure, keep the answers of the last round in the notes."""
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            session = connection.execute(
+                "SELECT status FROM writing_sessions WHERE teacher_id=? AND session_id=?", (teacher_id, session_id),
+            ).fetchone()
+            if session is None or session["status"] != "failed":
+                return
+            self._fold_answers(connection, session_id)
+            connection.execute("DELETE FROM review_flags WHERE session_id=?", (session_id,))
+
+    def resume_review(self, teacher_id: str, session_id: str) -> None:
+        """Back from the notes to the drafts already made, without making them again."""
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            session = connection.execute(
+                "SELECT status FROM writing_sessions WHERE teacher_id=? AND session_id=?", (teacher_id, session_id),
+            ).fetchone()
+            if session is None:
+                raise _not_found()
+            if session["status"] not in ("writing", "failed"):
+                raise ApiError(status_code=409, code="SESSION_BUSY", message="지금은 초안으로 돌아갈 수 없어요.",
+                               details={"status": session["status"]})
+            if connection.execute("SELECT 1 FROM notices WHERE session_id=? LIMIT 1", (session_id,)).fetchone() is None:
+                raise ApiError(status_code=409, code="NO_DRAFTS", message="아직 만든 알림장이 없어요.")
+            connection.execute(
+                "UPDATE writing_sessions SET status='reviewing', error_code=NULL, updated_at=? WHERE session_id=?",
+                (now_iso(), session_id),
+            )
+
+    @staticmethod
+    def settled(session: dict) -> dict:
+        """What earlier rounds already asked: {"omissions": {child_id: [sentence]}, "answers": [{child_ids, question, answer}]}."""
+        data = json.loads(session.get("settled_json") or "{}")
+        return {"omissions": data.get("omissions") or {}, "answers": data.get("answers") or []}
+
+    def _fold_answers(self, connection, session_id: str) -> None:
+        """Add the teacher's answers to the notes they belong to, and remember what was asked (inside the caller's transaction).
+
+        An answer goes on a new line at the end of the child's note (the class note when the question was about the whole
+        class). A confirmed injury side and an observation that replaced a drafting request are written into the note
+        instead. Areas, place and time are already in the blocks; unanswered and skipped questions add nothing, but the
+        sentences they asked about count as asked, so the next round does not ask them again."""
+        flags = connection.execute("SELECT * FROM review_flags WHERE session_id=? ORDER BY seq", (session_id,)).fetchall()
+        row = connection.execute(
+            "SELECT review_json, settled_json FROM writing_sessions WHERE session_id=?", (session_id,),
+        ).fetchone()
+        settled = self.settled(dict(row))
+        if not any(flag["status"] != "open" for flag in flags):
+            return
+        omissions, answers = settled["omissions"], settled["answers"]
+
+        def remember(child_id: str | None, sentences) -> None:
+            if child_id is None:
+                return
+            known = omissions.setdefault(child_id, [])
+            known.extend(sentence for sentence in sentences if sentence not in known)
+
+        review = json.loads(row["review_json"] or "{}")
+        for child_id, sentences in (review.get("omissions") or {}).items():
+            remember(child_id, sentences)
+        blocks = {item["child_id"]: dict(item) for item in connection.execute(
+            "SELECT block_id, child_id, text FROM input_blocks WHERE session_id=?", (session_id,))}
+        texts = {child_id: block["text"] for child_id, block in blocks.items()}
+        for flag in flags:
+            answer = (flag["answer"] or "").strip()
+            if flag["status"] != "answered" or not answer:
+                continue
+            child_ids = json.loads(flag["child_ids"]) or [None]
+            targets = [child_id for child_id in child_ids if child_id in texts]
+            if flag["kind"] == observations.INJURY_SIDE:
+                for child_id in targets:
+                    conflict = observations.conflicting_injury_side(texts[child_id])
+                    side = next((side for side in observations.SIDE_OPTIONS
+                                 if conflict and answer in (side, f"{side} {conflict.part}")), "")
+                    if side:
+                        texts[child_id] = conflict.with_confirmed_side(side)
+            elif flag["kind"] == observations.OBSERVATION_INSTRUCTION:
+                extra, _ = observations.strip_writing_requests(answer)
+                for child_id in targets:
+                    cleaned, _ = observations.strip_writing_requests(texts[child_id])
+                    texts[child_id] = "\n".join(part for part in (cleaned, extra) if part)
+            elif flag["kind"] in FOLDED_KINDS:
+                for child_id in targets:
+                    if answer not in texts[child_id]:
+                        texts[child_id] = (texts[child_id].rstrip() + "\n" + answer) if texts[child_id].strip() else answer
+                    # a reason like '기분이 안 좋았어요' is an answer, not a new thing the child did not do
+                    remember(child_id, [item["sentence"] for item in find_omissions(answer)])
+            else:
+                continue
+            answers.append({"child_ids": json.loads(flag["child_ids"]), "question": flag["question"], "answer": answer})
+        stamp = now_iso()
+        for child_id, text in texts.items():
+            if text != blocks[child_id]["text"]:
+                connection.execute("UPDATE input_blocks SET text=?, updated_at=? WHERE block_id=?",
+                                   (text, stamp, blocks[child_id]["block_id"]))
+        connection.execute("UPDATE writing_sessions SET settled_json=? WHERE session_id=?",
+                           (json.dumps(settled, ensure_ascii=False), session_id))
 
     # --- read model for GET /sessions/{id} ---------------------------------------------------------------------------------
     def latest_job(self, session_id: str) -> dict | None:

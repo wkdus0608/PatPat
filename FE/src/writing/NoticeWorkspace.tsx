@@ -232,6 +232,9 @@ export function NoticeWorkspace({ account, api, active, rosterVersion, onJournal
   const checkedRecordings = recordings.rows.filter(row => recordingChoices[row.uri] ?? (!!row.draftId && defaults.has(row.draftId)));
   const selected = checkedRecordings.flatMap(row => row.draftId ? [row.draftId] : []);
   const canRegenerate = audioReady && !action.busy && !run && reviewing && eligible.length > 0;
+  // 2026-12-04: drafts already made for this day (after going back to the notes, they stay until made again)
+  const madeDrafts = session?.notices.length ?? 0;
+  const confirmedDrafts = session?.notices.filter(notice => notice.status === '완료').length ?? 0;
 
   function selectRecordings(uris: string[], checked: boolean) {
     setRecordingChoices(values => ({ ...values, ...Object.fromEntries(uris.map(uri => [uri, checked])) }));
@@ -321,6 +324,22 @@ export function NoticeWorkspace({ account, api, active, rosterVersion, onJournal
     scroll.current?.scrollTo({ y: 0, animated: false });
   }
 
+  async function editInputs(current: WritingSession) {
+    if (dirtyEditors.current.size) {
+      action.setError('수정 중인 알림장이 있어요. 저장하거나 취소한 뒤 입력을 고쳐 주세요.');
+      return;
+    }
+    setBulkText(null);
+    setSession(await api.reopen(current.session_id));
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }
+
+  async function backToDrafts(current: WritingSession) {
+    if (Object.keys(edits).length) await saveInputs(current);
+    setSession(await api.resumeReview(current.session_id));
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }
+
   async function confirmAll(current: WritingSession) {
     if (dirtyEditors.current.size) {
       action.setError('수정 중인 알림장이 있어요. 저장하거나 취소한 뒤 전체 확정해 주세요.');
@@ -375,7 +394,12 @@ export function NoticeWorkspace({ account, api, active, rosterVersion, onJournal
             setSession(await api.session(session.session_id));
           }); }} onReopen={() => { void action.run(async () => setSession(await api.reopen(session.session_id))); }} />
           : session.status === 'reviewing' ? <>
-            <Text style={workStyles.title}>아이별 알림장</Text>
+            <View style={workStyles.between}>
+              <Text style={workStyles.title}>아이별 알림장</Text>
+              <WorkButton label="입력 수정하기" secondary disabled={action.busy || !!run}
+                onPress={() => { void action.run(() => editInputs(session)); }} />
+            </View>
+            <WorkMessage>입력을 잘못 적었거나 더 적고 싶으면 '입력 수정하기'를 눌러 고친 뒤 다시 만들 수 있어요.</WorkMessage>
             {session.notices.filter(notice => notice.status === '검토중').length > 1 && <View style={workStyles.row}>
               <WorkButton label={'전체 확정 (' + session.notices.filter(notice => notice.status === '검토중').length + '명)'}
                 busy={action.busy} disabled={action.busy}
@@ -445,14 +469,21 @@ export function NoticeWorkspace({ account, api, active, rosterVersion, onJournal
         </NoticeRecordingList>
         {editing && <>
           {saved && <WorkMessage>입력한 내용을 저장했어요.</WorkMessage>}
+          {madeDrafts > 0 && <WorkMessage>
+            {'이 날짜에 만든 알림장이 있어요. 입력을 고친 뒤 \'알림장 다시 만들기\'를 누르면 확정하지 않은 알림장을 새로 만들어요.' +
+              (confirmedDrafts ? ' 확정한 알림장(' + confirmedDrafts + '명)은 그대로 둬요.' : '') +
+              ' 질문에 답한 내용이 있으면 그 아이 메모 끝에 붙여 두었어요.'}
+          </WorkMessage>}
           <View style={workStyles.between}>
             <WorkButton label="입력 저장" secondary disabled={action.busy} onPress={() => { void action.run(async () => {
               await saveInputs(session);
               setSaved(true);
             }); }} />
-            <WorkButton label="알림장 초안 만들기" busy={action.busy}
+            <WorkButton label={madeDrafts > 0 ? '알림장 다시 만들기' : '알림장 초안 만들기'} busy={action.busy}
               onPress={() => { void action.run(() => generate(session)); }} />
           </View>
+          {madeDrafts > 0 && <WorkButton label="만든 초안으로 돌아가기" secondary disabled={action.busy}
+            onPress={() => { void action.run(() => backToDrafts(session)); }} />}
         </>}
       </>}
     </ScrollView>

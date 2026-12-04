@@ -388,6 +388,15 @@ MIGRATIONS: tuple[tuple[str, str], ...] = (
         ALTER TABLE child_profiles ADD COLUMN age_months_as_of TEXT;
         """,
     ),
+    (
+        # 2026-12-04 mentor feedback: a teacher who notices a mistake after the drafts are made goes back to the notes,
+        # fixes or adds to them and makes the drafts again. The answers already given are folded into the notes; the
+        # sentences already asked about and those answers are kept here so the next round does not ask them again.
+        "017_session_settled_questions",
+        """
+        ALTER TABLE writing_sessions ADD COLUMN settled_json TEXT;
+        """,
+    ),
 )
 
 

@@ -48,7 +48,8 @@ class AnswersBody(BaseModel):
     description="모든 아이의 입력을 한 번에 검토해 꼭 필요한 질문만 뽑고, 질문이 없으면 곧바로 아이별 초안을 씁니다. "
     "session.status가 asking이면 질문에 답하고(answers), reviewing이면 초안이 나온 것입니다. "
     "manual_areas=true면 입력한 영역만 사용하고 비워 둔 영역은 질문하지 않습니다. "
-    "작성 중(writing)이거나 실패(failed)한 세션에서만 시작할 수 있습니다.",
+    "작성 중(writing)이거나 실패(failed)한 세션에서만 시작할 수 있습니다. 초안을 만든 뒤 입력으로 돌아와 다시 만들 때는 "
+    "확정한 아이를 건너뜁니다(모두 확정했으면 409 ALL_CONFIRMED).",
 )
 def generate(
     session_id: str, teacher: CurrentTeacher, services: ServicesDependency, ask_missing_areas: bool = False,
@@ -79,11 +80,26 @@ def answers(session_id: str, body: AnswersBody, teacher: CurrentTeacher, service
 @pipeline_router.post(
     "/{session_id}/reopen",
     response_model=SessionResponse,
-    summary="질문 단계에서 입력으로 돌아가기",
-    description="질문이 떠 있을 때 입력을 고치고 싶으면 호출합니다. 질문은 사라지고 다시 만들 때 새로 물어봅니다.",
+    summary="질문이나 초안에서 입력으로 돌아가기",
+    description="질문(asking)이나 초안(reviewing) 단계에서 입력을 고치거나 더 적고 싶으면 호출합니다. 세션은 writing이 됩니다. "
+    "질문 단계에서는 질문이 사라지고 다시 만들 때 새로 물어봅니다. 초안 단계에서는 교사가 답한 내용을 그 아이 메모"
+    "(반 전체 질문이면 공통 메모) 끝에 붙이고, 이미 물은 문장은 다음에 다시 묻지 않습니다. 만든 알림장은 그대로 남고, "
+    "다시 만들면(generate) 확정한 아이는 건너뛰고 나머지 아이만 새 버전으로 씁니다.",
 )
 def reopen(session_id: str, teacher: CurrentTeacher, services: ServicesDependency) -> SessionResponse:
     services.pipeline.reopen(teacher.teacher_id, session_id)
+    return session_response(services, services.sessions.require(teacher.teacher_id, session_id))
+
+
+@pipeline_router.post(
+    "/{session_id}/resume",
+    response_model=SessionResponse,
+    summary="입력에서 만든 초안으로 돌아가기",
+    description="초안을 만든 뒤 입력으로 돌아왔다가(reopen) 다시 만들지 않고 초안 화면으로 돌아갈 때 호출합니다. "
+    "writing·failed 세션에 만든 알림장이 있을 때만 됩니다(없으면 409 NO_DRAFTS). 고친 입력은 그대로 저장되어 있습니다.",
+)
+def resume(session_id: str, teacher: CurrentTeacher, services: ServicesDependency) -> SessionResponse:
+    services.pipeline.resume(teacher.teacher_id, session_id)
     return session_response(services, services.sessions.require(teacher.teacher_id, session_id))
 
 

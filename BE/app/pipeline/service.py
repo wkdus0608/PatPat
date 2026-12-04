@@ -27,7 +27,7 @@ from app.core.errors import ApiError
 from app.core.trace import carry
 from app.jobs.runner import JobRunner
 from app.journal.service import JournalService
-from app.notices.store import NoticeStore
+from app.notices.store import CONFIRMED, NoticeStore
 from app.profile.store import ProfileStore
 from app.rules.loader import RulesBundle, age_band_from_label
 from app.sessions.store import SessionStore
@@ -66,6 +66,10 @@ class DraftContext:
     writing_examples: str | None
     areas_missing: list[dict] = field(default_factory=list)
     protect_text: bool = False
+    # 2026-12-04: what earlier rounds already asked (SessionStore.settled) and the children whose notice is confirmed,
+    # which making the drafts again leaves as they are
+    settled: dict = field(default_factory=dict)
+    locked: set[str] = field(default_factory=set)
 
     @property
     def all_names(self) -> list[str]:
@@ -74,6 +78,11 @@ class DraftContext:
     @property
     def present(self) -> list[ChildCtx]:
         return [child for child in self.roster if child.child_id not in self.absent]
+
+    @property
+    def writable(self) -> list[ChildCtx]:
+        """Present children whose notice is not confirmed: the ones this round writes."""
+        return [child for child in self.present if child.child_id not in self.locked]
 
     def other_names(self, child_id: str) -> list[str]:
         return [child.name for child in self.roster if child.child_id != child_id]
@@ -193,10 +202,14 @@ class PipelineService:
         if common_block is not None and common_block["filled"]:
             common = self._ctx_block(common_block)
         examples, _ = self.profile.get_document(teacher_id, "writing_examples")
+        locked = set()
+        if input_blocks is None:  # the recording path picks its own children
+            locked = {notice["child_id"] for notice in self.sessions.notice_summaries(session_id) if notice["status"] == CONFIRMED}
         return DraftContext(
             teacher_id=teacher_id, session=session, cls=cls, roster=roster, absent=absent, common=common,
             blocks=child_blocks, writing_examples=examples, areas_missing=missing,
             protect_text=input_blocks is None and is_protected(session),
+            settled=self.sessions.settled(session), locked=locked,
         )
 
     @staticmethod
@@ -222,8 +235,14 @@ class PipelineService:
     def _check_inputs(ctx: DraftContext, *, allow_missing_areas: bool) -> None:
         if not ctx.present:
             raise ApiError(status_code=422, code="NO_CHILDREN", message="출석한 아이가 없어요. 아이를 등록하거나 결석 표시를 확인해 주세요.")
-        filled = [child for child in ctx.present if ctx.blocks[child.child_id].text.strip()]
+        if not ctx.writable:
+            raise ApiError(status_code=409, code="ALL_CONFIRMED",
+                           message="모든 아이의 알림장을 확정했어요. 다시 만들 아이가 있으면 그 아이의 확정을 취소해 주세요.")
+        filled = [child for child in ctx.writable if ctx.blocks[child.child_id].text.strip()]
         if ctx.common is None and not filled:
+            if ctx.locked:
+                raise ApiError(status_code=409, code="ALL_CONFIRMED",
+                               message="적은 내용이 있는 아이는 모두 확정했어요. 다시 만들 아이가 있으면 그 아이의 확정을 취소해 주세요.")
             raise ApiError(status_code=422, code="NOTHING_TO_WRITE", message="적은 내용이 없어요. 오늘 있었던 일을 한 곳이라도 적어 주세요.")
         if ctx.areas_missing and not allow_missing_areas:
             raise ApiError(
@@ -242,6 +261,7 @@ class PipelineService:
                            details={"status": session["status"]})
         self._ensure_ai_ready()
         self.sessions.ensure_blocks(teacher_id, session_id)
+        self.sessions.fold_leftover_answers(teacher_id, session_id)  # a failed round's answers stay in the notes
         ctx = self._load(teacher_id, session_id)
         self._check_inputs(ctx, allow_missing_areas=manual_areas or ask_missing_areas)
         self.sessions.begin_generation(
@@ -271,8 +291,13 @@ class PipelineService:
         include_profiles: bool = False, ask_friend_labels: bool = False, ask_thin: bool = False,
         collect_metadata: bool = False,
     ) -> dict:
-        """ask_thin이 참이면 입력이 얇은 아이와 하지 않은 일이 적힌 아이에게 사실을 더 묻게 한다(알림장 생성 경로)."""
-        names = {child.child_id: child.name for child in ctx.present}
+        """ask_thin이 참이면 입력이 얇은 아이와 하지 않은 일이 적힌 아이에게 사실을 더 묻게 한다(알림장 생성 경로).
+
+        확정한 아이는 다시 쓰지 않으므로 묻지 않고, 앞 회차에서 이미 물은 문장과 답(ctx.settled)은 다시 묻지 않는다."""
+        names = {child.child_id: child.name for child in ctx.writable}
+        settled_omissions = ctx.settled.get("omissions") or {}
+        if previous_answers is None and ctx.settled.get("answers"):
+            previous_answers = ctx.settled["answers"]
         blocks = [ctx.blocks[child_id] for child_id in names]
         if ctx.common is not None:
             blocks.insert(0, ctx.common)
@@ -321,7 +346,10 @@ class PipelineService:
         if ask_thin:
             asked = {child_id for flag in local_flags for child_id in flag["child_ids"]}
             for child_id in names:
-                found = [] if child_id in asked else [item for item in find_omissions(reviewed_blocks[child_id].text) if not item["has_reason"]]
+                found = [] if child_id in asked else [
+                    item for item in find_omissions(reviewed_blocks[child_id].text)
+                    if not item["has_reason"] and item["sentence"] not in settled_omissions.get(child_id, ())
+                ]
                 if found:
                     omissions[child_id] = [item["sentence"] for item in found]
             # 하지 않은 일 질문이 먼저이고, 보충 질문은 학급 전체 6개에서 그만큼을 뺀 수만 받는다.
@@ -331,7 +359,7 @@ class PipelineService:
             detail_rank = {child_id: position for position, child_id in enumerate(
                 [*sorted(omissions, key=by_length), *(item["child_id"] for item in thin)])}
         review_request = prompts.build_review(
-            self.rules, cls=ctx.cls, roster=ctx.present, common=reviewed_blocks.get(None),
+            self.rules, cls=ctx.cls, roster=ctx.writable, common=reviewed_blocks.get(None),
             blocks=[reviewed_blocks[child_id] for child_id in names],
             metadata_sources=list(sources.values()), previous_answers=previous_answers, include_profiles=include_profiles,
             thin_children=thin,
@@ -349,6 +377,7 @@ class PipelineService:
         if confirmation_sources:
             review["confirmation_sources"] = confirmation_sources
         review["prepare_journals"] = prepare_journals
+        review["omissions"] = omissions  # remembered as asked once the teacher answers (SessionStore._fold_answers)
         review["flags"].extend(self._metadata_questions(ctx, data, sources))
         return review
 
@@ -512,8 +541,12 @@ class PipelineService:
         return self._draft_all(ctx, flags=flags, review=review, common_paragraph=common_paragraph)
 
     def reopen(self, teacher_id: str, session_id: str) -> None:
-        """Go back from the questions to editing; the questions are dropped and asked again next time."""
+        """Go back to the notes from the questions or the drafts (the answers given go into the notes)."""
         self.sessions.reopen_review(teacher_id, session_id)
+
+    def resume(self, teacher_id: str, session_id: str) -> None:
+        """Back from the notes to the drafts already made, without making them again."""
+        self.sessions.resume_review(teacher_id, session_id)
 
     # --- drafting ----------------------------------------------------------------------------------------------------------------------
     def _draft_inputs(self, ctx: DraftContext, child: ChildCtx, flags, review, common_paragraph, *, incident: bool) -> dict:
@@ -597,7 +630,8 @@ class PipelineService:
         return list(zip(work, outcomes))
 
     def _draft_all(self, ctx: DraftContext, *, flags: list[dict], review: dict, common_paragraph: str) -> dict:
-        work = self.draft_outcomes(ctx, flags=flags, review=review, common_paragraph=common_paragraph)
+        targets = {child.child_id for child in ctx.writable} if ctx.locked else None  # confirmed notices stay as they are
+        work = self.draft_outcomes(ctx, flags=flags, review=review, common_paragraph=common_paragraph, targets=targets)
         if not work:
             raise ApiError(status_code=422, code="NOTHING_TO_WRITE", message="작성할 관찰 내용이 없어요. 실제로 관찰한 일을 적어 주세요.")
         errors = [outcome for _, outcome in work if isinstance(outcome, AIError)]

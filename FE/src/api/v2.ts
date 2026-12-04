@@ -318,6 +318,7 @@ export function createV2Api(baseUrl: string, token: string | null, unauthorized?
       });
     },
     reopen: (sessionId: string) => send<WritingSession>('/sessions/' + id(sessionId) + '/reopen', 'POST'),
+    resumeReview: (sessionId: string) => send<WritingSession>('/sessions/' + id(sessionId) + '/resume', 'POST'),
     regenerateNotice: async (sessionId: string, childId: string) => {
       await verifyPrivacy();
       return send<Job>('/sessions/' + id(sessionId) + '/children/' + id(childId) + '/regenerate' + privateQuery, 'POST');
