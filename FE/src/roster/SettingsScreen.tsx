@@ -247,12 +247,15 @@ function SettingsContent(props: SettingsViewProps) {
       <View style={styles.card}>
         <Text style={workStyles.section}>아동 명단</Text>
         <Text style={styles.hint}>등록한 아동의 명단으로 관찰일지를 작성해요.</Text>
-        <TextInput accessibilityLabel="새 아동 이름" placeholder="아동 이름" value={props.name}
-          onChangeText={props.onNameChange} editable={!busy && !state.selecting} style={styles.input}
-          onSubmitEditing={() => { if (canAdd) props.onAdd(); }} testID="settings-child-input" />
-        <Pressable accessibilityRole="button" accessibilityLabel="아동 추가" disabled={!canAdd}
-          accessibilityState={{ disabled: !canAdd }} style={[styles.button, !canAdd && styles.disabled]}
-          onPress={props.onAdd} testID="settings-child-add"><Text style={styles.label}>아동 추가</Text></Pressable>
+        {/* 이름 칸과 추가 버튼을 한 줄에 둔다. */}
+        <View style={styles.addRow}>
+          <TextInput accessibilityLabel="새 아동 이름" placeholder="아동 이름" value={props.name}
+            onChangeText={props.onNameChange} editable={!busy && !state.selecting} style={[styles.input, styles.addInput]}
+            onSubmitEditing={() => { if (canAdd) props.onAdd(); }} testID="settings-child-input" />
+          <Pressable accessibilityRole="button" accessibilityLabel="아동 추가" disabled={!canAdd}
+            accessibilityState={{ disabled: !canAdd }} style={[styles.button, !canAdd && styles.disabled]}
+            onPress={props.onAdd} testID="settings-child-add"><Text style={styles.label}>아동 추가</Text></Pressable>
+        </View>
         <View style={styles.row}>
           <Text style={styles.count}>아동 {state.items.length}명</Text>
           <View style={styles.tools}>
@@ -367,6 +370,8 @@ const styles = StyleSheet.create({
   dangerLabel: { color: colors.rose },
   input: { minHeight: layout.control, paddingHorizontal: space.md, paddingVertical: 10, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, backgroundColor: colors.background, color: colors.ink, fontSize: 16 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, flexWrap: 'wrap' },
+  addRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  addInput: { flex: 1, minWidth: 0 },
   tools: { flexDirection: 'row', alignItems: 'center', gap: space.sm }, count: { color: colors.muted, fontSize: font.caption },
   // 기본 버튼(노랑)과 보조 버튼(흰 바탕·테두리)은 작성 화면의 버튼과 같은 크기다.
   button: { backgroundColor: colors.yellow, minHeight: layout.control, paddingHorizontal: space.lg, paddingVertical: 10, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md },

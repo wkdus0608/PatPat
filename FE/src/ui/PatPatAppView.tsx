@@ -81,8 +81,8 @@ function RecordingScreen(props: RecorderViewProps) {
   return (
     <>
       <View style={styles.recorderCard}>
+        {/* 화면 제목 '녹음'과 겹치던 카드 제목은 빼고, 저장 위치 표시만 가운데 둔다. */}
         <View style={styles.cardTopRow}>
-          <Text style={styles.cardTitle}>관찰 녹음</Text>
           <View style={styles.localBadge}>
             <Ionicons name="phone-portrait-outline" size={12} color={colors.muted} />
             <Text style={styles.localBadgeText}>기기에 저장</Text>
@@ -341,11 +341,10 @@ const styles = StyleSheet.create({
   writingContainer: { flex: 1 }, hiddenScreen: { display: 'none' },
   scrollView: { flex: 1 },
   recorderCard: { backgroundColor: colors.white, borderRadius: radius.lg, padding: space.xl, borderWidth: 1, borderColor: colors.line },
-  cardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
-  cardTitle: { color: colors.ink, fontWeight: '700', fontSize: font.subheading },
+  cardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   localBadge: { flexDirection: 'row', alignItems: 'center', gap: space.xs, backgroundColor: colors.surfaceMuted, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 5 },
   localBadgeText: { fontSize: font.small, color: colors.muted },
-  microphoneBackdrop: { width: 112, height: 112, borderRadius: 56, backgroundColor: colors.cream, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', marginTop: space.xl, marginBottom: space.md },
+  microphoneBackdrop: { width: 112, height: 112, borderRadius: 56, backgroundColor: colors.cream, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', marginTop: space.lg, marginBottom: space.md },
   microphoneBackdropRecording: { backgroundColor: colors.roseLight },
   microphoneCircle: { width: 86, height: 86, borderRadius: 43, backgroundColor: colors.yellowLight, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#F8E4AF' },
   microphoneCircleRecording: { backgroundColor: colors.pink, borderColor: '#F6D2D3' },

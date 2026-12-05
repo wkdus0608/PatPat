@@ -19,20 +19,24 @@ function isGenerating(status: WritingSession['status']) {
   return status === 'analyzing' || status === 'drafting';
 }
 
-function InputBlock({ block, common, preferences, menu, onChange, busy }: {
-  block: Block; common?: Block; preferences: WritingPreferences; menu: PresetMenu;
+function InputBlock({ block, common, classroomName, preferences, menu, onChange, busy }: {
+  block: Block; common?: Block; classroomName: string; preferences: WritingPreferences; menu: PresetMenu;
   onChange(change: Partial<BlockEdit>): void; busy: boolean;
 }) {
   const name = block.child_name ?? '';
   const disabled = busy || block.absent;
+  // 카드마다 제목 줄을 둔다: 공통 카드는 반 이름(예전에는 카드 위에 따로 한 줄), 아이 카드는 이름과 결석.
+  // 입력칸 이름에서는 제목과 겹치는 아이 이름을 빼고, 화면 읽기 프로그램에는 이름까지 읽힌다.
   return (
     <View style={[workStyles.panel, menu.selection?.groupId === block.block_id && workStyles.raised]}>
-      {!block.is_common && <View style={workStyles.between}>
-        <Text style={workStyles.title}>{name}</Text>
-        <WorkChoice label="결석" checkbox selected={block.absent} disabled={busy}
-          onPress={() => onChange({ absent: !block.absent })} />
-      </View>}
-      <WorkField label={block.is_common ? '공통 내용' : name + ' 관찰 내용'} value={block.text} multiline
+      {block.is_common ? <Text style={workStyles.title}>{classroomName || '반 공통'}</Text>
+        : <View style={workStyles.between}>
+          <Text style={workStyles.title}>{name}</Text>
+          <WorkChoice label="결석" checkbox selected={block.absent} disabled={busy}
+            onPress={() => onChange({ absent: !block.absent })} />
+        </View>}
+      <WorkField label={block.is_common ? '공통 내용' : '관찰 내용'}
+        accessibilityLabel={block.is_common ? '공통 내용' : name + ' 관찰 내용'} value={block.text} multiline
         maxLength={5000} editable={!disabled}
         placeholder={block.is_common ? '반에서 함께한 일을 적어 주세요.' : '이 아이의 말이나 행동을 적어 주세요.'}
         onChangeText={text => onChange({ text })} />
@@ -383,7 +387,6 @@ export function NoticeWorkspace({ account, api, active, rosterVersion, onJournal
       {!session && (loadFailed ? <WorkMessage error>알림장을 불러오지 못했어요.</WorkMessage>
         : <ActivityIndicator color={colors.ink} accessibilityLabel="작성 내용 불러오는 중" />)}
       {session && <>
-        <WorkMessage>{session.classroom.name}</WorkMessage>
         {action.error && <WorkMessage error>{action.error}</WorkMessage>}
         {run?.initial ? null : generating ? <View style={workStyles.panel}>
           <ActivityIndicator color={colors.ink} />
@@ -396,17 +399,16 @@ export function NoticeWorkspace({ account, api, active, rosterVersion, onJournal
             setSession(await api.session(session.session_id));
           }); }} onReopen={() => { void action.run(async () => setSession(await api.reopen(session.session_id))); }} />
           : session.status === 'reviewing' ? <>
+            {/* 제목 줄·안내·전체 확정이 한 줄씩 차지하던 것을 버튼 한 줄과 안내 한 줄로 줄였다(카드마다 아이 이름이 있다). */}
             <View style={workStyles.between}>
-              <Text style={workStyles.title}>아이별 알림장</Text>
               <WorkButton label="입력 수정하기" secondary disabled={action.busy || !!run}
                 onPress={() => { void action.run(() => editInputs(session)); }} />
+              {session.notices.filter(notice => notice.status === '검토중').length > 1 &&
+                <WorkButton label={'전체 확정 (' + session.notices.filter(notice => notice.status === '검토중').length + '명)'}
+                  busy={action.busy} disabled={action.busy}
+                  onPress={() => { void action.run(() => confirmAll(session)); }} />}
             </View>
             <WorkMessage>입력을 잘못 적었거나 더 적고 싶으면 '입력 수정하기'를 눌러 고친 뒤 다시 만들 수 있어요.</WorkMessage>
-            {session.notices.filter(notice => notice.status === '검토중').length > 1 && <View style={workStyles.row}>
-              <WorkButton label={'전체 확정 (' + session.notices.filter(notice => notice.status === '검토중').length + '명)'}
-                busy={action.busy} disabled={action.busy}
-                onPress={() => { void action.run(() => confirmAll(session)); }} />
-            </View>}
             {bulkText && <WorkMessage>{bulkText}</WorkMessage>}
             {session.notices.map(notice => <NoticeReview key={notice.notice_id} api={api} summary={notice}
               onDirty={onDirty} onJournalUpdated={onJournalUpdated} onStatusChange={noticeStatusChanged} />)}
@@ -424,7 +426,7 @@ export function NoticeWorkspace({ account, api, active, rosterVersion, onJournal
           </> : <>
             {session.status === 'failed' && <WorkMessage error>{jobMessage(session.error_code)}</WorkMessage>}
             {blocks.map(block => <InputBlock key={block.block_id} block={block} busy={action.busy} menu={menu}
-              common={block.is_common ? undefined : common} preferences={preferences}
+              common={block.is_common ? undefined : common} classroomName={session.classroom.name} preferences={preferences}
               onChange={change => editBlock(block.block_id, change)} />)}
             {blocks.every(block => block.is_common) && <WorkMessage>설정에서 아동을 등록해 주세요.</WorkMessage>}
           </>}

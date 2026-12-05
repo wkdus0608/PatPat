@@ -100,9 +100,9 @@ export function WeeklyJournalForm({ api, children, initialWeek, onSaved, onClose
   return (
     <View style={workStyles.panel}>
       <Text accessibilityRole="header" style={workStyles.title}>주간 관찰일지 생성</Text>
-      <View style={workStyles.row}>
+      <View style={workStyles.stepper}>
         <DateArrow name="chevron-back" label="이전 주" disabled={action.busy} onPress={() => chooseWeek(shiftDate(range.from, -7))} />
-        <Text accessibilityLabel="선택한 주" style={workStyles.label}>{range.from} ~ {range.to}</Text>
+        <Text accessibilityLabel="선택한 주" style={[workStyles.label, workStyles.stepperLabel]}>{range.from} ~ {range.to}</Text>
         <DateArrow name="chevron-forward" label="다음 주" disabled={action.busy || range.to >= todayDate()}
           onPress={() => chooseWeek(shiftDate(range.from, 7))} />
       </View>

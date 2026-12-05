@@ -7,7 +7,7 @@ import type { Account } from '../auth/controller';
 import { colors, layout, space } from '../ui/theme';
 import { copyRecord } from '../ui/clipboard';
 import { DatePicker, todayDate } from '../ui/DatePicker';
-import { WorkButton, WorkField, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
+import { WorkButton, WorkChoice, WorkField, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
 import { WORD_DEFAULT_HINT, outputButtonLabel, outputStatusMessage, wordUnavailableMessage } from './journalOutputView';
 import { monthRange, weekRange } from './journalRange';
 import { StandaloneJournalForm } from './StandaloneJournalForm';
@@ -113,6 +113,8 @@ function JournalCard({ journal, api, range, onEditing, onSaved, onOutput, onRelo
     else entriesByDate.set(entry.observed_date, [entry]);
   }
   const editedDays = new Map(days.filter(day => day.edit_version > 0).map(day => [day.observed_date, day]));
+  // 출력할 글도 고칠 날도 없으면 두 버튼이 늘 꺼져 있으므로 버튼 줄을 보이지 않는다.
+  const hasActions = !!drafts || days.some(day => day.content.trim()) || days.some(day => day.editable);
 
   return (
     <View style={workStyles.panel}>
@@ -150,7 +152,7 @@ function JournalCard({ journal, api, range, onEditing, onSaved, onOutput, onRelo
       })}
       {action.error && <WorkMessage error>{action.error}</WorkMessage>}
       {!drafts && !!outputStatusMessage(journal) && <WorkMessage>{outputStatusMessage(journal)}</WorkMessage>}
-      <View style={[workStyles.row, styles.cardActions]}>
+      {hasActions && <View style={[workStyles.row, styles.cardActions]}>
         {drafts ? <>
           <WorkButton label="수정 저장" busy={action.busy} onPress={() => { void action.run(() => save(drafts)); }} />
           <WorkButton label="취소" secondary disabled={action.busy} onPress={() => {
@@ -168,7 +170,7 @@ function JournalCard({ journal, api, range, onEditing, onSaved, onOutput, onRelo
           }} />
           <WorkButton label="수정하기" secondary disabled={action.busy || !days.some(day => day.editable)} onPress={startEditing} />
         </>}
-      </View>
+      </View>}
       {output && <JournalText name={child.name} output={output}
         download={() => api.journalWord(child.child_id, range, output.revision)} onClose={() => setOutput(null)} />}
     </View>
@@ -284,8 +286,10 @@ export function JournalWorkspace({ api, account, active, rosterVersion, journalV
               setCreating('manual');
             }} />
           </View>}
-      <View style={workStyles.row}>
-        {quickRanges.map(item => <WorkButton key={item.label} label={item.label} secondary
+      {/* 기간 고르기는 큰 버튼 대신 다른 선택지와 같은 칩으로, 지금 보고 있는 기간이 표시된다. */}
+      <View accessibilityRole="radiogroup" accessibilityLabel="기간" style={workStyles.row}>
+        {quickRanges.map(item => <WorkChoice key={item.label} label={item.label}
+          selected={range.from === item.range.from && range.to === item.range.to}
           disabled={!!creating || editingIds.length > 0}
           onPress={() => changeRange(item.range)} />)}
       </View>

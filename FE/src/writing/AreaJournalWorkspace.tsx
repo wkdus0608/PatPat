@@ -131,17 +131,19 @@ function AreaJournalCard({ child, areas, disabled, onOpen, onOutput, outputBusy 
 }) {
   return (
     <View style={workStyles.panel}>
+      {/* 출력 버튼은 따로 한 줄을 차지하지 않게 제목 줄 오른쪽에 둔다. */}
       <View style={workStyles.between}>
-        <Text style={workStyles.title}>{child.name} · {ageLabel(child.age_months)}</Text>
-        <Text style={workStyles.hint}>{child.filled_areas.length}/{areas.length} 영역</Text>
+        <View style={styles.cardTitle}>
+          <Text style={workStyles.title}>{child.name} · {ageLabel(child.age_months)}</Text>
+          <Text style={workStyles.hint}>{child.filled_areas.length}/{areas.length} 영역</Text>
+        </View>
+        {child.entries.length > 0 &&
+          <WorkButton label="글·Word로 출력" secondary busy={outputBusy} disabled={disabled} onPress={onOutput} />}
       </View>
       <View style={workStyles.row}>
         {areas.map(area => <AreaChip key={area} area={area} filled={child.filled_areas.includes(area)} disabled={disabled}
           onPress={() => onOpen(area)} />)}
       </View>
-      {child.entries.length > 0 && <View style={[workStyles.row, styles.actions]}>
-        <WorkButton label="글·Word로 출력" secondary busy={outputBusy} disabled={disabled} onPress={onOutput} />
-      </View>}
     </View>
   );
 }
@@ -240,5 +242,6 @@ const styles = StyleSheet.create({
   dates: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
   dateField: { flex: 1, minWidth: 115 },
   paragraph: { minHeight: 220 },
+  cardTitle: { flexShrink: 1 },
   actions: { justifyContent: 'flex-end' },
 });
