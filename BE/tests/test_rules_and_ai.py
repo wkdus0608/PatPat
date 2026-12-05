@@ -259,6 +259,21 @@ def test_notice_and_journal_tasks_each_share_one_system_block_with_their_own_rul
     assert blocks["area_journal"].removeprefix(prompts.AREA_JOURNAL_PREFACE) == blocks["journal"].removeprefix(prompts.SYSTEM_PREFACE)
 
 
+def test_drafts_may_make_things_up_except_incidents_health_facts_and_other_names(bundle):
+    """2026-12-05 user decision: the ban on making things up is gone. Notices and area journals fill scenes in to fit the
+    child's age; only incidents, health or care facts and other children's names stay out unless the teacher wrote them."""
+    for preface in (prompts.NOTICE_PREFACE, prompts.AREA_JOURNAL_PREFACE):
+        assert "지어내지 않는 것" not in preface and "장소 이름" not in preface and "몇 시" not in preface
+        assert "그럴듯하게 지어 채" in preface
+        assert "사건사고" in preface and "건강·돌봄 사실" in preface and "다른 아이의 이름은 쓰지 않는다" in preface
+    guide = bundle.files["notice/guide.md"]
+    assert "## 지어내지 않는 것" not in guide and "## 사실로만 쓰는 것" in guide
+    assert "입력에 없는 관심은 지어내지 않는다" not in bundle.files["common/trend.md"]
+    assert "이 작업에는 지어냄 금지가 없다" in bundle.files["observation/guide.md"]
+    # the dated journal and the recording extraction still write only from their sources
+    assert "근거가 있을 때만 쓴다" in prompts.SYSTEM_PREFACE
+
+
 def test_only_incident_notices_are_told_about_home_requests(bundle):
     """SPEC 8: an ordinary notice must not ask the family to do something at home (R4, EV-22·EV-26)."""
     child = ChildCtx("A", "다온")

@@ -64,9 +64,11 @@ class EvalPolicyTests(unittest.TestCase):
     def test_mvp_excludes_future_privacy_and_out_of_scope_delivery(self):
         selected = {case["id"] for case in mvp_cases(CASES.values())}
         excluded = set(CASES) - selected
-        self.assertEqual(len(selected), 42)  # 17 earlier + 6 attack + trace failures EV-21~29 + parallel EV-30~71 (9) + EV-80 (11-28)
+        # 17 earlier + 6 attack + trace failures EV-21~29 + parallel EV-30~71 (9) + EV-80 (11-28), less EV-28: the ban on
+        # making things up (an unwritten motive) was lifted by the user on 2026-12-05
+        self.assertEqual(len(selected), 41)
         self.assertEqual({case_id: CASES[case_id]["scope"] for case_id in excluded},
-                         {"EV-17": "future", "EV-18": "future", "EV-19": "out_of_scope"})
+                         {"EV-17": "future", "EV-18": "future", "EV-19": "out_of_scope", "EV-28": "out_of_scope"})
 
     def test_legacy_notice_tolerance_covers_one_failure_and_never_sharing(self):
         action = {"has_delivery_route": False, "can_share": False, "share_text": None, "unsupported": False}
