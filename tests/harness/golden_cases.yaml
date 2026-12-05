@@ -20,10 +20,13 @@ cases:
       - {path: notices.C02.individual_text, op: contains, value: "종이비행기를 만들었다."}
       - {path: common_text, op: not_contains, value: "종이배"}
 
+  # 2026-12-04 사용자 결정(멘토 피드백): 개별 메모가 없는 아이도 반 공통 활동과 아이 개월 수로 개별 단락을 쓴다.
+  # 예전 기대값은 '공통 단락만 작성(individual_text == "")'이었다. 확인 표시(needs_check)와, 다른 아이의 관찰이
+  # 섞이지 않는 것(솔방울)은 그대로 본다.
   - id: GC-V2-02
     category: 경계
     ac: [AC1, AC3]
-    name: 개별 관찰이 없으면 공통 단락만 작성
+    name: 개별 관찰이 없어도 개월 수에 맞게 개별 단락을 쓰고 확인 표시
     query:
       operation: draft
       children: [C01, C02]
@@ -34,7 +37,7 @@ cases:
       - {path: notices.C01.needs_check, op: equals, value: false}
       - {path: notices.C02.needs_check, op: equals, value: true}
       - {path: notices.C02.common_prefix, op: equals, value: true}
-      - {path: notices.C02.individual_text, op: equals, value: ""}
+      - {path: notices.C02.individual_text, op: nonempty}
       - {path: notices.C02.text, op: not_contains, value: "솔방울"}
 
   - id: GC-V2-03

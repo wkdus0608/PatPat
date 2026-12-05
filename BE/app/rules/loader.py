@@ -102,6 +102,19 @@ def age_band_from_label(label: str | None) -> str | None:
     return None
 
 
+def age_band_from_months(months: list[int]) -> str | None:
+    """The curriculum band of a class from its children's ages in months (2026-12-04: the first setup asks each child's
+    age in months, not the class age). The middle child decides, so one younger or older child does not move the band."""
+    if not months:
+        return None
+    middle = sorted(months)[len(months) // 2]
+    if middle < 24:
+        return "0-1세"
+    if middle < 36:
+        return "2세"
+    return "3-5세" if middle < 72 else None
+
+
 def child_term(band: str | None) -> str:
     """영아(0~2세) / 유아(3~5세); 영유아 when the class age is unknown."""
     if band == "3-5세":

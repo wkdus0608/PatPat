@@ -199,16 +199,28 @@ def test_the_cap_keeps_the_children_the_rules_rank_first_not_the_model_order():
     assert [flag["child_ids"][0] for flag in cap_detail_questions(flags)] == list("ABCDEF")  # 순위가 없으면 먼저 온 순서
 
 
-def test_the_thin_children_share_the_six_questions_with_the_omissions(tmp_path):
+def model_asks_everyone(request):
+    """검토가 아이마다 장면을 묻는 질문을 만든 것으로 꾸민다(2026-12-04 전에는 짧은 입력 보충 질문으로 물었다)."""
+    return {"flags": [{"kind": "missing_fact", "child_ids": [block["child_id"]], "options": [],
+                       "question": f"{block['child_id']}의 장면을 알려 주세요."} for block in request.payload["blocks"]],
+            "joint_events": [], "incident_child_ids": []}
+
+
+def test_only_what_a_child_did_not_do_is_asked_and_short_notes_are_left_to_the_draft(tmp_path):
+    # 2026-12-04 사용자 결정 '안 먹음·불참만 묻기': 짧은 입력 보충 질문(thin_children)은 보내지 않고, 모델이 짧은 메모에
+    # 대해 질문을 만들어도 묻지 않는다. 짧은 메모는 초안이 아이 개월 수에 맞게 채운다.
+    # (예전 기대값: 하지 않은 일 2명과 짧은 입력 4명이 질문 6개를 나눠 가졌다)
     names = [f"아이{n}" for n in range(8)]
-    with running_env(tmp_path) as env:
-        add_children(env, names)
+    with running_env(tmp_path, ai_handlers={AITask.REVIEW: model_asks_everyone}) as env:
+        ids = dict(zip(names, add_children(env, names)))
         session = open_session(env)
         for index, name in enumerate(names):
             fill(env, session, name, "점심을 안 먹었다." if index < 2 else "블록을 쌓았다.")
         generate(env, session["session_id"])
         review_call, = env.app.state.ai_client.calls_for(AITask.REVIEW)
-        assert len(review_call.payload["omissions"]) == 2 and len(review_call.payload["thin_children"]) == 4
+        assert len(review_call.payload["omissions"]) == 2 and not review_call.payload.get("thin_children")
+        asked = [flag["child_ids"] for flag in get_session(env, session["session_id"])["flags"]]
+        assert sorted(asked) == sorted([[ids["아이0"]], [ids["아이1"]]])
 
 
 def test_a_model_that_lists_the_longest_child_first_cannot_push_out_the_shortest(tmp_path):
@@ -223,7 +235,8 @@ def test_a_model_that_lists_the_longest_child_first_cannot_push_out_the_shortest
         ids = dict(zip(names, add_children(env, names)))
         session = open_session(env)
         for index, name in enumerate(names):  # 아이0이 가장 길고 아이7이 가장 짧다
-            fill(env, session, name, "블록을 쌓았다." + " 친구와 나눠 썼다." * (7 - index))
+            # 2026-12-04: 하지 않은 일만 묻게 되어(그 밖의 질문은 버린다), 모든 아이 메모에 안 먹은 일을 적는다
+            fill(env, session, name, "점심을 안 먹었다." + " 친구와 블록을 나눠 썼다." * (7 - index))
         generate(env, session["session_id"])
         asked = {flag["child_ids"][0] for flag in get_session(env, session["session_id"])["flags"]}
         assert asked == {ids[name] for name in names[2:]}  # 가장 긴 두 아이(아이0, 아이1)가 빠진다

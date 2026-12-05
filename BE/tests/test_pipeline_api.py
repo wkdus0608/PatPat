@@ -132,12 +132,9 @@ def test_mixed_draft_preserves_routine_and_does_not_infer_a_fall_from_a_stumble(
     assert journal.startswith("빨간 집 모양 블록을 쌓았음.") and "넘어" not in journal and journal.count("빨간 집") == 1
 
 
-def ask_about_the_pair(request):
-    """검토가 이든·서윤에 관한 직접 입력 질문을 만든 것으로 꾸민다(사건사고 질문은 더 하지 않는다)."""
-    data = fake_review(request)
-    data["flags"] = [{"kind": "missing_fact", "child_ids": data["incident_child_ids"],
-                      "question": "이든과 서윤 사이에 있었던 일을 알려 주세요.", "options": []}]
-    return data
+# 2026-12-04 사용자 결정 '안 먹음·불참만 묻기': 모델이 만든 다른 질문(사건 경위 등)은 묻지 않으므로,
+# 질문이 필요한 테스트는 '점심을 안 먹었어요'처럼 하지 않은 일이 적힌 메모로 질문을 만든다.
+SKIPPED_LUNCH = "이든이는 점심을 안 먹었어요."
 
 
 def class_of_five(env):
@@ -198,16 +195,17 @@ def test_generate_drafts_each_present_child_and_logs_every_call(tmp_path):
         assert all(n["status"] == "검토중" and n["version"] == 1 and not n["busy"] for n in by_name.values())
         assert by_name["지안"]["needs_check"] is True and by_name["다온"]["needs_check"] is False
 
-        common_text = notice_of(env, session["session_id"], ids["지안"])["edited_text"]
+        # 2026-12-04: 지안 has no memo of their own, so the AI writes a paragraph from the activity and 지안's age
+        common_text, jian_own = notice_of(env, session["session_id"], ids["지안"])["edited_text"].split("\n\n")
         assert common_text.startswith("[테스트 문장]") and "낙엽을 모았어요" in common_text
-        assert "\n\n" not in common_text  # 지안 only gets the shared paragraph
+        assert "개별 메모 없음" in jian_own
         daon = notice_of(env, session["session_id"], ids["다온"])["edited_text"]
         shared, own = daon.split("\n\n")
         assert shared == common_text and "다온" in own and "낙엽을 두 손 가득" in own
         assert notice_of(env, session["session_id"], ids["하린"]) is None
 
-        # one cross-check, one common paragraph, one call per child with their own input
-        assert call_counts(env) == {("review", "ok"): 1, ("common", "ok"): 1, ("individual", "ok"): 3}
+        # one cross-check, one common paragraph, one call per present child (지안 too, from the activity and age)
+        assert call_counts(env) == {("review", "ok"): 1, ("common", "ok"): 1, ("individual", "ok"): 4}
         fake = env.app.state.ai_client
         assert len(fake.calls_for(AITask.REVIEW)) == 1 and len(fake.calls_for(AITask.COMMON)) == 1
         assert len({call.system_text for call in fake.calls}) == 1  # the same fixed rules block every time (cacheable)
@@ -227,7 +225,7 @@ def test_a_prompt_for_one_child_never_carries_another_childs_name(tmp_path):
         assert get_session(env, session["session_id"])["flags"] == []
 
         fake = env.app.state.ai_client
-        assert len(fake.calls_for(AITask.INDIVIDUAL)) == 3
+        assert len(fake.calls_for(AITask.INDIVIDUAL)) == 4  # 지안 has no memo and is written from the activity (2026-12-04)
         for call in fake.calls_for(AITask.INDIVIDUAL):
             own = call.payload["name"]
             for other in NAMES:
@@ -334,28 +332,21 @@ def test_same_injury_keeps_the_shared_fact_until_the_teacher_confirms_the_side(t
             assert "좌우 확인 필요" not in notice["edited_text"]
 
 
-@pytest.mark.parametrize("choice", [None, observations.FRIEND_SAME])
-def test_two_other_children_in_one_record_ask_how_to_tell_them_apart(tmp_path, choice):
-    # R19 (EV-51): both other children became "친구", so the draft read the kicker as the helper
+def test_two_other_children_in_one_record_are_told_apart_without_asking(tmp_path):
+    # R19 (EV-51): both other children became "친구", so the draft read the kicker as the helper.
+    # 2026-12-04 ('안 먹음·불참만 묻기'): the teacher is no longer asked how to write them; they are always told apart
     record = "평가아동나가 발로 차서 탑이 무너졌다. 평가아동다가 블록을 주워 다시 쌓는 것을 도와주었다."
     with running_env(tmp_path) as env:
-        child_id, _, _ = add_children(env, ["평가아동가", "평가아동나", "평가아동다"])
+        add_children(env, ["평가아동가", "평가아동나", "평가아동다"])
         session = open_session(env)
         sid = session["session_id"]
         fill(env, session, "평가아동가", record)
-        assert generate(env, sid)["result"]["phase"] == "asking"
-        flag = next(flag for flag in get_session(env, sid)["flags"] if flag["kind"] == observations.FRIEND_LABELS)
-        assert flag["child_ids"] == [child_id] and flag["options"] == list(observations.FRIEND_OPTIONS)
-        assert "2명" in flag["question"]
-        answer(env, sid, {"answers": [{"flag_id": flag["flag_id"], "answer": choice}], "skip_remaining": True})
+        assert generate(env, sid)["result"]["phase"] == "reviewing"
+        assert get_session(env, sid)["flags"] == []
 
         call, = env.app.state.ai_client.calls_for(AITask.INDIVIDUAL)
         assert "평가아동나" not in call.user_text and "평가아동다" not in call.user_text
-        assert observations.FRIEND_SAME not in call.user_text  # the choice is not a fact for the draft
-        if choice is None:  # skipped: still told apart
-            assert "친구가 발로 차서" in call.payload["text"] and "다른 친구가 블록을 주워" in call.payload["text"]
-        else:
-            assert "다른 친구" not in call.payload["text"]
+        assert "친구가 발로 차서" in call.payload["text"] and "다른 친구가 블록을 주워" in call.payload["text"]
 
 
 def test_one_other_child_in_a_record_asks_nothing_about_friends(tmp_path):
@@ -448,51 +439,51 @@ def test_incident_tone_is_automatic_even_if_the_model_returns_a_question(tmp_pat
         memo = injury if missing_care else injury + " 담임 교사가 물로 씻고 밴드를 붙였다."
         fill(env, session, child_name, memo, ("신체운동·건강",))
         job = generate(env, sid)
+        # 2026-12-04 ('안 먹음·불참만 묻기'): the model's care question is not asked; the draft says what to check
+        assert job["result"]["phase"] == "reviewing"
+        assert get_session(env, sid)["flags"] == []
         if missing_care:
-            assert job["result"]["phase"] == "asking"
-            flag, = get_session(env, sid)["flags"]
-            assert flag["question"] == care_question
-            answer(env, sid, {"answers": [{"flag_id": flag["flag_id"],
-                                          "answer": "담임 교사가 물로 씻고 밴드를 붙였다."}]})
-        else:
-            assert job["result"]["phase"] == "reviewing"
-            assert get_session(env, sid)["flags"] == []
+            assert "처치 확인 필요" in notice_of(env, sid, child_id)["edited_text"]
         write, = env.app.state.ai_client.calls_for(AITask.INDIVIDUAL)
         assert write.payload["mode"] == "incident_soft"
         assert "특이사항" in notice_of(env, sid, child_id)["edited_text"]
 
 
 def test_an_incident_child_is_soft_even_when_the_teacher_skipped_an_unrelated_question(tmp_path):
-    with running_env(tmp_path, ai_handlers={AITask.REVIEW: ask_about_the_pair}) as env:
+    with running_env(tmp_path) as env:
         ids, session = class_of_five(env)
         fill(env, session, "이든", "이든이는 서윤이를 밀었어요.", ("사회관계",))
         fill(env, session, "서윤", "서윤이는 넘어졌어요.", ("사회관계",))
+        fill(env, session, "다온", "다온이는 점심을 안 먹었어요.", ("신체운동·건강",))  # the unrelated question
         assert generate(env, session["session_id"])["result"]["phase"] == "asking"
         answer(env, session["session_id"], {"skip_remaining": True})
-        assert {call.payload["mode"] for call in env.app.state.ai_client.calls_for(AITask.INDIVIDUAL)} == {"incident_soft"}
+        modes = {call.payload["name"]: call.payload["mode"] for call in env.app.state.ai_client.calls_for(AITask.INDIVIDUAL)}
+        assert modes["이든"] == modes["서윤"] == "incident_soft" and modes["다온"] == "normal"
         state = get_session(env, session["session_id"])
         assert state["status"] == "reviewing" and state["flags"][0]["status"] == "skipped"
 
 
 def test_a_free_text_answer_reaches_only_the_children_it_is_about_and_is_masked(tmp_path):
-    with running_env(tmp_path, ai_handlers={AITask.REVIEW: ask_about_the_pair}) as env:
+    with running_env(tmp_path) as env:
         ids, session = class_of_five(env)
-        fill(env, session, "이든", "이든이는 서윤이를 밀었어요.", ("사회관계",))
-        fill(env, session, "서윤", "서윤이는 넘어졌어요.", ("사회관계",))
+        fill(env, session, "이든", SKIPPED_LUNCH, ("신체운동·건강",))
         fill(env, session, "다온", "다온이는 그림을 그렸어요.", ("예술경험",))
         generate(env, session["session_id"])
-        flag = get_session(env, session["session_id"])["flags"][0]
-        answer(env, session["session_id"], {"answers": [{"flag_id": flag["flag_id"], "answer": "서윤이는 다치지 않았고 이든이가 먼저 사과했어요."}]})
+        flag, = get_session(env, session["session_id"])["flags"]
+        assert flag["child_ids"] == [ids["이든"]]
+        answer(env, session["session_id"], {"answers": [{"flag_id": flag["flag_id"],
+                                                         "answer": "서윤이와 다퉈서 속상하다고 해서 같이 그림책을 봤어요."}]})
         calls = {call.payload["name"]: call for call in env.app.state.ai_client.calls_for(AITask.INDIVIDUAL)}
+        assert "그림책을 봤어요" in calls["이든"].user_text
         assert "친구" in calls["이든"].user_text and "서윤" not in calls["이든"].user_text
-        assert "먼저 사과했어요" not in calls["다온"].user_text  # an answer about other children is not passed on
+        assert "그림책을 봤어요" not in calls["다온"].user_text  # an answer about other children is not passed on
 
 
 def test_answer_validation(tmp_path):
-    with running_env(tmp_path, ai_handlers={AITask.REVIEW: ask_about_the_pair}) as env:
+    with running_env(tmp_path) as env:
         ids, session = class_of_five(env)
         sid = session["session_id"]
-        fill(env, session, "이든", "이든이는 서윤이를 밀었어요.", ("사회관계",))
+        fill(env, session, "이든", SKIPPED_LUNCH, ("신체운동·건강",))
         fill(env, session, "서윤", "서윤이는 넘어졌어요.", ("사회관계",))
         early = env.client.post(f"{V2}/sessions/{sid}/answers", headers=env.headers, json={"answers": []})
         assert early.status_code == 409 and early.json()["error"]["code"] == "NOT_ASKING"
@@ -510,10 +501,10 @@ def test_answer_validation(tmp_path):
 
 
 def test_editing_is_closed_while_asking_and_reopen_goes_back_to_writing(tmp_path):
-    with running_env(tmp_path, ai_handlers={AITask.REVIEW: ask_about_the_pair}) as env:
+    with running_env(tmp_path) as env:
         ids, session = class_of_five(env)
         sid = session["session_id"]
-        fill(env, session, "이든", "이든이는 서윤이를 밀었어요.", ("사회관계",))
+        fill(env, session, "이든", SKIPPED_LUNCH, ("신체운동·건강",))
         fill(env, session, "서윤", "서윤이는 넘어졌어요.", ("사회관계",))
         assert env.client.post(f"{V2}/sessions/{sid}/reopen", headers=env.headers).status_code == 409
         generate(env, sid)
@@ -528,7 +519,7 @@ def test_editing_is_closed_while_asking_and_reopen_goes_back_to_writing(tmp_path
         other = block_of(get_session(env, sid), "서윤")
         assert env.client.patch(f"{V2}/sessions/{sid}/blocks/{other['block_id']}", headers=env.headers,
                                 json={"text": "서윤이는 블록을 쌓았어요."}).status_code == 200
-        assert generate(env, sid)["result"]["phase"] == "reviewing"  # no incident words any more
+        assert generate(env, sid)["result"]["phase"] == "reviewing"  # nothing left to ask
 
 
 def test_generate_checks_the_input_first(tmp_path):

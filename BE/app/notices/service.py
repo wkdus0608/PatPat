@@ -93,7 +93,8 @@ class NoticeService:
         private = not audio and (protect_text or is_protected(self.sessions.require(teacher_id, notice["session_id"])))
         if audio:
             source = "\n\n".join(block["text"] for block in audio["blocks"] if block["filled"])
-        child = ChildCtx(child_id=notice["child_id"], name=notice["child_name"])
+        child = ChildCtx(child_id=notice["child_id"], name=notice["child_name"],
+                         age_months=self.sessions.profile.age_months(notice["child_id"], notice["target_date"]))
 
         def work() -> dict:
             self.store.mark_revision_running(revision_id)

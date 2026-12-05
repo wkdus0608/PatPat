@@ -28,7 +28,9 @@ def test_signup_creates_a_separate_account_and_resumes_its_saved_setup(tmp_path)
         assert env.client.put(progress, headers=headers, json={"step": 2}).json() == {"step": 3}
 
 
-def test_common_needs_no_area_and_waits_for_the_teachers_context(tmp_path):
+def test_common_needs_no_area_and_is_written_without_asking_for_more_context(tmp_path):
+    # 2026-12-04 사용자 결정 '안 먹음·불참만 묻기': 반 공통 활동의 장소를 모델이 물어도 교사에게 묻지 않고 바로 쓴다.
+    # (예전 기대값: 장소를 묻고 답한 '바깥놀이터'가 공통 단락에 들어갔다) 장소 이름은 지어내지 않는다(NOTICE_PREFACE).
     def review(_request):
         return {
             "flags": [{
@@ -39,8 +41,8 @@ def test_common_needs_no_area_and_waits_for_the_teachers_context(tmp_path):
         }
 
     def common(request):
-        assert "바깥놀이터" in request.user_text
-        return {"text": "[테스트 문장] 바깥놀이터에서 낙엽을 주웠어요."}
+        assert "낙엽을 주웠어요" in request.user_text and "바깥놀이터" not in request.user_text
+        return {"text": "[테스트 문장] 아이들과 낙엽을 주웠어요."}
 
     with running_env(tmp_path, ai_handlers={AITask.REVIEW: review, AITask.COMMON: common}) as env:
         child_id = add_children(env, ["다온"])[0]
@@ -49,17 +51,11 @@ def test_common_needs_no_area_and_waits_for_the_teachers_context(tmp_path):
         fill(env, session, None, "낙엽을 주웠어요.", areas=())
         fill(env, session, "다온", "큰 낙엽을 들었어요.", areas=("자연탐구",))
         job = env.client.post(f"{V2}/sessions/{sid}/generate", headers=env.headers)
-        assert job.status_code == 202 and job.json()["result"]["phase"] == "asking"
-        assert not env.app.state.ai_client.calls_for(AITask.COMMON)
-
-        flag = get_session(env, sid)["flags"][0]
-        job = env.client.post(f"{V2}/sessions/{sid}/answers", headers=env.headers, json={
-            "answers": [{"flag_id": flag["flag_id"], "answer": "바깥놀이터"}],
-        })
         assert job.status_code == 202 and job.json()["result"]["phase"] == "reviewing"
+        assert get_session(env, sid)["flags"] == []
         notice = get_session(env, sid)["notices"][0]
         path = f"{V2}/notices/{notice['notice_id']}"
-        assert "바깥놀이터에서 낙엽을 주웠어요" in env.client.get(path, headers=env.headers).json()["text"]
+        assert "아이들과 낙엽을 주웠어요" in env.client.get(path, headers=env.headers).json()["text"]
         confirmed = env.client.post(path + "/confirm", headers=env.headers, json={"expected_version": notice["version"]})
         assert confirmed.status_code == 200
         journal = env.client.get(f"{V2}/children/{child_id}/journal", headers=env.headers).json()

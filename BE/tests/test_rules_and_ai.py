@@ -243,7 +243,8 @@ def test_notice_and_journal_tasks_each_share_one_system_block_with_their_own_rul
         texts = {request.system_text for request in requests if request.task in tasks}
         assert len(texts) == 1, name  # one byte-identical block per group, so each stays cacheable
         blocks[name] = texts.pop()
-        assert blocks[name].startswith(prompts.SYSTEM_PREFACE)
+        # 2026-12-04: notice calls get their own preface (fill the memo in to fit the child's age); the rest keep the old one
+        assert blocks[name].startswith(prompts.NOTICE_PREFACE if name == "notice" else prompts.SYSTEM_PREFACE)
     # R22 (user decision): a notice is what happened that day, not the curriculum; journals follow the 5 areas
     assert "common/StandardCurriculum.md" not in blocks["notice"] and "observation/" not in blocks["notice"]
     assert "notice/guide.md" in blocks["notice"] and "common/questioning.md" in blocks["notice"]

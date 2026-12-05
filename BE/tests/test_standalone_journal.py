@@ -6,6 +6,7 @@ from app.ai.types import AITask
 from app.core import migrations
 from app.core.database import Database
 from app.journal.store import JournalStore
+from app.profile.store import ProfileStore
 from tests.flow_helpers import V2, add_children, running_env
 from tests.test_journal_api import confirm, day, unconfirm
 
@@ -117,6 +118,9 @@ def test_standalone_observation_remains_visible_after_linked_notice_is_withdrawn
 def test_standalone_migration_preserves_existing_notice_rows(tmp_path, monkeypatch):
     with monkeypatch.context() as before_upgrade:
         before_upgrade.setattr(migrations, "MIGRATIONS", tuple(m for m in migrations.MIGRATIONS if m[0] < "014_standalone_journal"))
+        # 2026-12-04: the drafts now read each child's age in months (016), a column the old schema does not have;
+        # the old code never asked for it, so the old run has no ages
+        before_upgrade.setattr(ProfileStore, "age_months", lambda self, child_id, on=None: None)
         with running_env(tmp_path) as env:
             children, _, notices = day(env)
             notice_id = notices["다온"]["notice_id"]

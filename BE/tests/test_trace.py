@@ -31,8 +31,9 @@ def test_one_generate_job_is_one_line_with_every_step_and_no_child_name(tmp_path
     assert line["commit"] == "abc1234" and line["model"] and line["prompt_version"].startswith("rules ")
     assert line["error"] is None and isinstance(line["latency_ms"], int)
     assert line["output"] == job["result"]
-    # review, common paragraph, and the three per-child drafts that ran in worker threads
-    assert sorted(step["task"] for step in line["steps"]) == ["common", "individual", "individual", "individual", "review"]
+    # review, common paragraph, and the four per-child drafts that ran in worker threads
+    # (2026-12-04: 지안 has no memo and is written from the activity and age, so four drafts instead of three)
+    assert sorted(step["task"] for step in line["steps"]) == ["common", *["individual"] * 4, "review"]
     assert all(step["output"] is not None and step["error"] is None for step in line["steps"])
     # the teacher's input is kept, names become child ids, phone numbers are masked
     children = {item["child_id"]: item for item in line["input"]["children"]}

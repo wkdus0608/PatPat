@@ -3,7 +3,8 @@
 1. review   – one call reads every child's input and picks the few things worth asking the teacher
 2. asking   – the teacher answers (or skips) the questions
 3. common   – one call writes the shared paragraph with the teacher's class-wide answers
-4. drafting – one call per child with their own input (a child with no input gets the common paragraph only)
+4. drafting – one call per child; a child with no memo of their own is written from the common activity and their age
+   in months (2026-12-04), and the draft is marked for the teacher to check
 
 The same rules block is the system prompt of every call, so the later calls read it from the cache the
 first call wrote. Calls for different children run in parallel; all database writes stay in the job thread.
@@ -29,7 +30,7 @@ from app.jobs.runner import JobRunner
 from app.journal.service import JournalService
 from app.notices.store import CONFIRMED, NoticeStore
 from app.profile.store import ProfileStore
-from app.rules.loader import RulesBundle, age_band_from_label
+from app.rules.loader import RulesBundle, age_band_from_label, age_band_from_months
 from app.sessions.store import SessionStore
 
 logger = logging.getLogger(__name__)
@@ -177,7 +178,6 @@ class PipelineService:
     def _load(self, teacher_id: str, session_id: str, *, input_blocks: list[dict] | None = None) -> DraftContext:
         session = self.sessions.require(teacher_id, session_id)
         classroom = self.profile.get_classroom(teacher_id, session["classroom_id"])
-        cls = ClassCtx(age_label=classroom["age_label"], band=age_band_from_label(classroom["age_label"]))
         blocks = self.sessions.list_blocks(session_id) if input_blocks is None else input_blocks
         common_block = next((block for block in blocks if block["is_common"]), None)
         roster, absent, child_blocks, missing = [], set(), {}, []
@@ -187,7 +187,8 @@ class PipelineService:
             traits, _ = self.profile.get_characteristics(block["child_id"])
             profile = self.profile.get_child(teacher_id, block["child_id"]) if input_blocks is not None else None
             roster.append(ChildCtx(child_id=block["child_id"], name=block["child_name"], characteristics=traits,
-                                   birth_date=(profile or {}).get("birth_date"), gender=(profile or {}).get("gender")))
+                                   birth_date=(profile or {}).get("birth_date"), gender=(profile or {}).get("gender"),
+                                   age_months=self.profile.age_months(block["child_id"], session["target_date"])))
             if block["absent"]:
                 absent.add(block["child_id"])
             inherited = tuple(key for key in ("place", "time_text")
@@ -201,6 +202,10 @@ class PipelineService:
         common = None
         if common_block is not None and common_block["filled"]:
             common = self._ctx_block(common_block)
+        # 2026-12-04: the class age is no longer asked in the first setup; the children's ages in months give the band
+        band = age_band_from_label(classroom["age_label"]) or age_band_from_months(
+            [child.age_months for child in roster if child.age_months is not None and child.child_id not in absent])
+        cls = ClassCtx(age_label=classroom["age_label"], band=band)
         examples, _ = self.profile.get_document(teacher_id, "writing_examples")
         locked = set()
         if input_blocks is None:  # the recording path picks its own children
@@ -289,11 +294,13 @@ class PipelineService:
     def review_context(
         self, ctx: DraftContext, *, prepare_journals: bool, previous_answers: list[dict] | None = None,
         include_profiles: bool = False, ask_friend_labels: bool = False, ask_thin: bool = False,
-        collect_metadata: bool = False,
+        collect_metadata: bool = False, only_omissions: bool = False,
     ) -> dict:
         """ask_thin이 참이면 입력이 얇은 아이와 하지 않은 일이 적힌 아이에게 사실을 더 묻게 한다(알림장 생성 경로).
 
-        확정한 아이는 다시 쓰지 않으므로 묻지 않고, 앞 회차에서 이미 물은 문장과 답(ctx.settled)은 다시 묻지 않는다."""
+        확정한 아이는 다시 쓰지 않으므로 묻지 않고, 앞 회차에서 이미 물은 문장과 답(ctx.settled)은 다시 묻지 않는다.
+        only_omissions(2026-12-04 사용자 결정 '안 먹음·불참만 묻기'): 모델은 하지 않은 일의 이유와 그 시간에 한 일만 묻고,
+        짧은 입력 보충 질문과 장소·시간 확인 질문은 하지 않는다. 메모 속 작성 요청과 부상 좌우 충돌은 지금처럼 서버가 묻는다."""
         names = {child.child_id: child.name for child in ctx.writable}
         settled_omissions = ctx.settled.get("omissions") or {}
         if previous_answers is None and ctx.settled.get("answers"):
@@ -335,7 +342,7 @@ class PipelineService:
                     "options": list(observations.SIDE_OPTIONS),
                 })
         sources = {}
-        if prepare_journals or collect_metadata:
+        if prepare_journals or (collect_metadata and not only_omissions):
             for block in reviewed_blocks.values():
                 missing = [key for key in METADATA_LABELS if not (getattr(block, key) or "").strip()]
                 if block.text.strip() and missing:
@@ -353,8 +360,9 @@ class PipelineService:
                 if found:
                     omissions[child_id] = [item["sentence"] for item in found]
             # 하지 않은 일 질문이 먼저이고, 보충 질문은 학급 전체 6개에서 그만큼을 뺀 수만 받는다.
-            thin = thin_input_children(names, reviewed_blocks, asked | set(omissions),
-                                       limit=min(MAX_THIN_CHILDREN, schemas.MAX_DETAIL_QUESTIONS - len(omissions)))
+            thin = [] if only_omissions else thin_input_children(
+                names, reviewed_blocks, asked | set(omissions),
+                limit=min(MAX_THIN_CHILDREN, schemas.MAX_DETAIL_QUESTIONS - len(omissions)))
             by_length = lambda child_id: len(reviewed_blocks[child_id].text.replace("\n", "").strip())  # noqa: E731
             detail_rank = {child_id: position for position, child_id in enumerate(
                 [*sorted(omissions, key=by_length), *(item["child_id"] for item in thin)])}
@@ -364,9 +372,19 @@ class PipelineService:
             metadata_sources=list(sources.values()), previous_answers=previous_answers, include_profiles=include_profiles,
             thin_children=thin,
             omissions=[{"child_id": child_id, "name": names[child_id], "sentences": sentences} for child_id, sentences in omissions.items()],
+            omissions_only=only_omissions,
         )
         data = self._call(review_request, ctx).data
         review = schemas.parse_review(data, set(names), allow_common=ctx.common is not None, detail_rank=detail_rank)
+        if only_omissions:  # whatever else the model asks is left for the draft to fill in; one question a child
+            kept, seen = [], set()
+            for flag in review["flags"]:
+                child_ids = flag["child_ids"]
+                if (flag["kind"] == "missing_fact" and len(child_ids) == 1 and child_ids[0] in omissions
+                        and child_ids[0] not in seen):
+                    seen.add(child_ids[0])
+                    kept.append(flag)
+            review["flags"] = kept
         for flag in review["flags"]:  # R29: the teacher must see whose question it is
             if len(flag["child_ids"]) == 1:
                 flag["question"] = refer_by_name(flag["question"], flag["child_ids"][0], names[flag["child_ids"][0]])
@@ -386,7 +404,7 @@ class PipelineService:
     ) -> dict:
         ctx = self._load(teacher_id, session_id)
         review = self.review_context(
-            ctx, prepare_journals=prepare_journals, ask_thin=True, collect_metadata=manual_areas, ask_friend_labels=True,
+            ctx, prepare_journals=prepare_journals, ask_thin=True, collect_metadata=manual_areas, only_omissions=True,
         )
         if manual_areas:
             review["manual_areas"] = True
@@ -480,6 +498,7 @@ class PipelineService:
         request = prompts.build_common(
             self.rules, cls=ctx.cls, common=replace(ctx.common, text=common_text), all_names=ctx.all_names,
             writing_examples=ctx.writing_examples, answers=answers,
+            ages=[child.age_months for child in ctx.present if child.age_months is not None],
         )
         text = schemas.require_text(self._call(request, ctx, visible_child="").data, "text")
         source = "\n".join([common_text, *(item["answer"] for item in answers)])
@@ -618,7 +637,7 @@ class PipelineService:
                 work.append(inputs)
 
         def run(inputs: dict) -> str | AIError:
-            if not inputs["has_input"]:
+            if not inputs["has_input"] and not inputs["common_paragraph"]:
                 return ""
             try:
                 return self._write_individual(ctx, inputs)
@@ -635,7 +654,7 @@ class PipelineService:
         if not work:
             raise ApiError(status_code=422, code="NOTHING_TO_WRITE", message="작성할 관찰 내용이 없어요. 실제로 관찰한 일을 적어 주세요.")
         errors = [outcome for _, outcome in work if isinstance(outcome, AIError)]
-        attempted = sum(1 for inputs, _ in work if inputs["has_input"])
+        attempted = sum(1 for inputs, _ in work if inputs["has_input"] or inputs["common_paragraph"])
         if attempted and len(errors) == attempted:
             raise errors[0]  # the AI answered nobody: fail the session instead of saving half-empty drafts
         drafted, failed = 0, []
@@ -711,7 +730,7 @@ class PipelineService:
         inputs = self._draft_inputs(ctx, child, flags, review, common_paragraph, incident=incident)
         if not inputs["has_input"] and not common_paragraph:
             raise ApiError(status_code=422, code="NOTHING_TO_WRITE", message="이 아이에 대해 적은 내용이 없어요.")
-        individual = self._write_individual(ctx, inputs) if inputs["has_input"] else ""
+        individual = self._write_individual(ctx, inputs) if inputs["has_input"] or common_paragraph else ""
         notice = self._save_notice(ctx, inputs, individual)
         if self.journal and review.get("prepare_journals"):
             self.journal.prepare(teacher_id=ctx.teacher_id, notice=notice, flags=flags, protect_text=ctx.protect_text)

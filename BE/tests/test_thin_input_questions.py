@@ -1,4 +1,8 @@
-"""얇은 입력의 아이에게만 질문 1~2개로 사실을 더 모은 뒤 길게 쓴다(2026-11-21 사용자 결정)."""
+"""얇은 입력의 아이에게만 질문 1~2개로 사실을 더 모은 뒤 길게 쓴다(2026-11-21 사용자 결정).
+
+2026-12-04 사용자 결정 '안 먹음·불참만 묻기'로 알림장 생성 경로는 이 보충 질문을 하지 않고, 짧은 메모를 아이 개월 수에
+맞게 채운다. 질문 상한과 얇은 입력 고르기 코드는 남아 있어 그 단위 테스트는 그대로 두고, 프롬프트와 규칙 문서를 보는
+마지막 두 테스트만 새 방침으로 바꿨다(기록: FE/TEST_RESULTS.md)."""
 import pytest
 
 from app.ai import prompts, schemas
@@ -85,22 +89,32 @@ def test_review_prompt_lists_the_thin_children_only_when_asked(bundle):
     assert asked.system_text == plain.system_text  # 규칙 묶음은 그대로라 캐시가 유지된다
 
 
-def test_individual_prompt_preserves_every_fact_and_keeps_short_notes_brief(bundle):
-    child = ChildCtx("A", "다온")
+def test_individual_prompt_preserves_every_fact_and_fills_short_notes_to_the_childs_age(bundle):
+    # 예전 기대값: '사실이 한두 개면 관찰 문장과 안내로 마친다'(짧은 메모는 짧게). 2026-12-04부터 짧은 메모도 줄이지 않고
+    # 아이 개월 수에 맞는 장면으로 약 600자(공통 단락이 없으면 개별 단락만으로)를 채운다.
+    child = ChildCtx("A", "다온", age_months=30)
     request = prompts.build_individual(
         bundle, cls=CLS, child=child, block=block("A", "퍼즐을 맞췄다."), common=None, common_paragraph="", other_names=[],
         mode="normal", answers=[{"question": "어떻게 했나요?", "answer": "조각을 돌려 가며 끼웠다."}], joint_facts=[],
         recent_notices=[], writing_examples=None,
     )
-    assert "빠진 사실이 없는지 대조한다" in request.user_text and "사실이 한두 개면 관찰 문장과 안내로 마친다" in request.user_text
-    assert "사실을 하나씩 떼어 나열하지 않는다" in request.user_text and "문장마다 이름으로 시작하지 않는다" in request.user_text
-    assert "- 어떻게 했나요? → 조각을 돌려 가며 끼웠다." in request.user_text
+    text = request.user_text
+    assert "빠진 사실이 없는지 대조한다" in text and "사실이 한두 개면" not in text
+    assert "사실을 하나씩 떼어 나열하지 않는다" in text and "문장마다 이름으로 시작하지 않는다" in text
+    assert "[개월 수] 30개월(만 2세)" in text and "메모가 한 줄이어도 줄이지 않는다" in text
+    assert request.payload["age_months"] == 30 and request.payload["target_chars"] == prompts.NOTICE_TOTAL_CHARS
+    assert "- 어떻게 했나요? → 조각을 돌려 가며 끼웠다." in text
 
 
 def test_the_rules_state_the_same_limits_the_code_enforces(bundle):
+    # 예전 기대값: 보충 질문의 150자·6개와 가이드의 '한두 개면 관찰과 안내로 마친다'. 2026-12-04부터 보충 질문은 하지 않고
+    # (그 사실이 문서에 남아 있어야 한다), 가이드는 프롬프트의 분량(공통 약 200자, 합쳐 약 600자)과 같은 수를 적는다.
     questioning = bundle.files["common/questioning.md"]
-    assert f"{THIN_INPUT_MAX_CHARS}자 이하" in questioning
-    assert f"{MAX_THIN_CHILDREN}개" in questioning and "아이마다 1개" in questioning
+    assert f"학급 전체 {schemas.MAX_DETAIL_QUESTIONS}개" in questioning and "아이마다 1개" in questioning
+    assert "## 얇은 입력 보충 질문 (2026-12-04부터 하지 않음)" in questioning
+    assert f"({THIN_INPUT_MAX_CHARS}자 이하)" in questioning and MAX_THIN_CHILDREN == schemas.MAX_DETAIL_QUESTIONS
     guide = bundle.files["notice/guide.md"]
-    assert "한두 개면 관찰과 안내로 마친다" in guide and "긴 예시" in guide
+    assert "## 개월 수에 맞게 채우기" in guide and "긴 예시" in guide
+    assert f"약 {prompts.COMMON_TARGET_CHARS}자" in guide and "약 600자" in guide and 550 <= prompts.NOTICE_TOTAL_CHARS <= 650
+    assert "한두 개면 관찰과 안내로 마친다" not in guide and "개별 내용을 지어내지 않는다" not in guide
     assert "긴 예시" in bundle.files["notice/incident.md"]

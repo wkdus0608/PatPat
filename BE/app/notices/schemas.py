@@ -26,7 +26,7 @@ class NoticeResponse(BaseModel):
     status: NoticeStatus
     text: str = Field(description="지금 글(교사가 고친 것까지 반영)")
     generated_text: str = Field(description="AI가 처음 쓴 글")
-    needs_check: bool = Field(description="아이 입력이 없어 공통 단락만 들어간 초안이면 true")
+    needs_check: bool = Field(description="아이 개별 메모가 없어, 개별 단락을 반 공통 활동과 아이 개월 수로 AI가 지어 쓴 초안이면 true(2026-12-04부터. 그 전에는 공통 단락만 들어갔다)")
     incident: bool
     from_recording: bool
     warnings: list[WarningItem] = Field(description="교사 주도 표현·입력에 없는 감정 같은 점검 결과(막지 않고 알립니다)")

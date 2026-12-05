@@ -67,7 +67,8 @@ def _common(request: AIRequest) -> dict:
 
 def _individual(request: AIRequest) -> dict:
     payload = request.payload
-    text = f"{MARK}{payload['name']}: {payload['text'].strip()}"
+    own = payload["text"].strip() or f"(개별 메모 없음, {payload.get('age_months') or '?'}개월에 맞게 쓴 글)"
+    text = f"{MARK}{payload['name']}: {own}"
     if payload["mode"] == "incident_soft":
         text += " (사건사고 구성)"
     if payload["joint_facts"]:

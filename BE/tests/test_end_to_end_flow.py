@@ -93,7 +93,8 @@ def test_the_whole_evening_from_quick_notes_to_the_journal(tmp_path):
 
         # --- the cost picture: one fixed rules block per task group ---
         assert task_counts == {
-            AITask.REVIEW: 1, AITask.COMMON: 1, AITask.INDIVIDUAL: 3, AITask.REVISE: 1,
+            # 2026-12-04: the child with no memo is written from the activity and age, so one more draft call
+            AITask.REVIEW: 1, AITask.COMMON: 1, AITask.INDIVIDUAL: 4, AITask.REVISE: 1,
             AITask.JOURNAL_COMMON: 1, AITask.JOURNAL_INDIVIDUAL: 3, AITask.AREAS: 1,
         }
         # one fixed rules block per task group (area suggestion, notice, journal) since R22
@@ -101,7 +102,7 @@ def test_the_whole_evening_from_quick_notes_to_the_journal(tmp_path):
         assert len({call.system_text for call in fake.calls if call.task in (AITask.REVIEW, AITask.COMMON, AITask.INDIVIDUAL, AITask.REVISE)}) == 1
         assert fake.calls[0].task == AITask.AREAS and fake.calls_for(AITask.REVIEW)[0] is fake.calls[1]
         usage = client.get(f"{V2}/usage/ai", headers=auth).json()
-        assert usage["totals"]["calls"] == len(fake.calls) == 11 and usage["totals"]["errors"] == 0
+        assert usage["totals"]["calls"] == len(fake.calls) == 12 and usage["totals"]["errors"] == 0
         assert {row["task"]: row["calls"] for row in usage["by_task"]} == {task.value: count for task, count in task_counts.items()}
 
         # --- privacy: no prompt for one child carries another child's name, and no text names another child ---

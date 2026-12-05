@@ -54,7 +54,10 @@ def plan_rows(
         return [spec(child_block, "individual", text, _union_areas(common_block["areas"], child_block["areas"]),
                      place or common_block["place"], time_text or common_block["time_text"])]
     if common_filled:
-        return [spec(common_block, "common", text, common_block["areas"], common_block["place"], common_block["time_text"])]
+        # 2026-12-04: a child with no memo of their own gets a paragraph the AI wrote from the activity and the child's age.
+        # It is not an observation, so only the shared paragraph goes into the journal.
+        body = paragraphs[0] if paragraphs else text
+        return [spec(common_block, "common", body, common_block["areas"], common_block["place"], common_block["time_text"])]
     if child_filled:
         return [spec(child_block, "individual", text, child_block["areas"], child_block["place"], child_block["time_text"])]
     return []

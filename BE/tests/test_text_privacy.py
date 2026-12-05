@@ -9,10 +9,11 @@ from tests.flow_helpers import V2, add_children, fill, get_session, open_session
 def test_text_generation_uses_aliases_across_questions_and_both_drafts(tmp_path):
     ids = []
 
+    # 2026-12-04 '안 먹음·불참만 묻기': only a question about what the child did not do is asked, so the memo has one
     def review(request):
         first = request.payload["roster"][0]
         return {"flags": [{"kind": "missing_fact", "child_ids": [first["child_id"]],
-                          "question": first["name"] + "가 어떤 블록을 쌓았나요?", "options": []}],
+                          "question": first["name"] + "가 간식을 안 먹은 이유와 그 시간에 한 일을 알려 주세요.", "options": []}],
                 "joint_events": [], "incident_child_ids": []}
 
     def individual(request):
@@ -24,7 +25,7 @@ def test_text_generation_uses_aliases_across_questions_and_both_drafts(tmp_path)
         session = open_session(env)
         session_id = session["session_id"]
         token = f"⟦C:{ids[0]}⟧"
-        fill(env, session, "가상하린", f"{token}가 가상지우에게 블록 두 개를 건넸어요.")
+        fill(env, session, "가상하린", f"{token}가 가상지우에게 블록 두 개를 건넸어요. {token}는 간식을 안 먹었어요.")
         client, headers = env.client, env.headers
         client.put(f"{V2}/teacher/documents/writing_examples", headers=headers,
                    json={"text": "가상하린과 가상지우가 함께했어요."})
@@ -35,7 +36,8 @@ def test_text_generation_uses_aliases_across_questions_and_both_drafts(tmp_path)
         assert flag["child_ids"] == [ids[0]]
         assert token in flag["question"]
         answer = client.post(f"{V2}/sessions/{session_id}/answers", headers=headers,
-                             json={"answers": [{"flag_id": flag["flag_id"], "answer": "가상하린은 빨간 블록을 사용했어요."}]})
+                             json={"answers": [{"flag_id": flag["flag_id"],
+                                                "answer": "가상하린은 배부르다고 해서 그 시간에 빨간 블록을 쌓았어요."}]})
         assert answer.json()["status"] == "completed", answer.text
         notice, = get_session(env, session_id)["notices"]
         detail = client.get(f"{V2}/notices/{notice['notice_id']}", headers=headers).json()

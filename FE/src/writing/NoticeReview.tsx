@@ -92,7 +92,7 @@ export function NoticeReview({ api, summary, onDirty, onJournalUpdated, onStatus
         <Text style={workStyles.title}>{summary.child_name}</Text>
         <WorkMessage>{notice?.status ?? summary.status}</WorkMessage>
       </View>
-      {(notice?.needs_check ?? summary.needs_check) && <WorkMessage>개별 관찰 내용이 비어 있어요.</WorkMessage>}
+      {(notice?.needs_check ?? summary.needs_check) && <WorkMessage>개별 메모 없이 반 공통 활동과 아이 개월 수로 AI가 지어 쓴 글이에요. 확인해 주세요.</WorkMessage>}
       {loadError && <WorkMessage error>{loadError}</WorkMessage>}
       {action.error && <WorkMessage error>{action.error}</WorkMessage>}
       {(loadError || notice?.busy || action.error) && <WorkButton label="최신 글 불러오기" secondary disabled={action.busy}
