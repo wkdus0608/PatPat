@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { ApiError, errorMessage } from '../api/client';
 import type { Job, Notice, NoticeRevision, NoticeSummary, V2Api } from '../api/v2';
-import { colors } from '../ui/theme';
+import { colors, space } from '../ui/theme';
 import { copyRecord } from '../ui/clipboard';
 import { WorkButton, WorkField, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
 
@@ -158,7 +158,7 @@ export function NoticeReview({ api, summary, onDirty, onJournalUpdated, onStatus
 }
 
 const styles = StyleSheet.create({
-  confirmed: { backgroundColor: '#F0F0F0', borderColor: '#DEDEDE' },
-  actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  confirmed: { backgroundColor: colors.surfaceMuted, borderColor: colors.disabled },
+  actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
   editActions: { flexShrink: 1 },
 });

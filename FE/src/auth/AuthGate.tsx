@@ -3,7 +3,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollVie
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createApi, errorMessage } from '../api/client';
 import { createV2Api } from '../api/v2';
-import { colors } from '../ui/theme';
+import { colors, font, layout, radius, space } from '../ui/theme';
 import { createAuthController, type Account } from './controller';
 import { createTokenStore } from './tokenStore';
 
@@ -75,8 +75,8 @@ export function AuthGate({ children }: { children(account: Account): ReactNode }
         {state.phase === 'restoring' ? <ActivityIndicator color={colors.ink} accessibilityLabel="로그인 확인 중" /> :
           state.phase === 'unavailable' ? <>
             <Text accessibilityRole="alert" style={styles.notice}>{state.notice}</Text>
-            <Pressable style={styles.button} disabled={state.busy} onPress={() => { void controller.restore(); }}><Text>다시 시도</Text></Pressable>
-            <Pressable style={styles.link} disabled={state.busy} onPress={() => { void controller.logout(); }}><Text>다른 계정으로 로그인</Text></Pressable>
+            <Pressable style={styles.button} disabled={state.busy} onPress={() => { void controller.restore(); }}><Text style={styles.buttonText}>다시 시도</Text></Pressable>
+            <Pressable style={styles.link} disabled={state.busy} onPress={() => { void controller.logout(); }}><Text style={styles.linkText}>다른 계정으로 로그인</Text></Pressable>
           </> : <>
             {signingUp && <>
               <Text style={styles.label}>선생님 이름</Text>
@@ -107,7 +107,7 @@ export function AuthGate({ children }: { children(account: Account): ReactNode }
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel={signingUp ? '로그인으로 돌아가기' : '회원가입'}
               disabled={busy} style={styles.link} onPress={changeMode}>
-              <Text style={styles.buttonText}>{signingUp ? '로그인으로 돌아가기' : '회원가입'}</Text>
+              <Text style={styles.linkText}>{signingUp ? '로그인으로 돌아가기' : '회원가입'}</Text>
             </Pressable>
           </>}
       </View>
@@ -117,15 +117,17 @@ export function AuthGate({ children }: { children(account: Account): ReactNode }
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24, backgroundColor: colors.background },
-  card: { width: '100%', maxWidth: 440, backgroundColor: colors.white, borderRadius: 24, padding: 24, gap: 12 },
-  brand: { color: colors.ink, fontSize: 30, fontWeight: '800' },
-  title: { color: colors.ink, fontSize: 22, fontWeight: '700' },
-  hint: { color: colors.muted, lineHeight: 22, marginBottom: 12 },
-  label: { color: colors.ink, fontWeight: '600' },
-  input: { minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 12, color: colors.ink, backgroundColor: colors.background },
-  notice: { color: colors.rose, lineHeight: 22 },
-  button: { minHeight: 50, backgroundColor: colors.yellow, borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
-  disabled: { opacity: 0.5 }, buttonText: { color: colors.ink, fontWeight: '700', fontSize: 16 },
-  link: { padding: 12, alignItems: 'center' },
+  page: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: layout.gutter, backgroundColor: colors.background },
+  // 대화상자와 같은 카드: 너비 420, 모서리 20, 안쪽 여백 20, 테두리
+  card: { width: '100%', maxWidth: layout.dialogWidth, backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: space.xl, gap: space.md },
+  brand: { color: colors.ink, fontSize: 28, fontWeight: '900', letterSpacing: -1.2 },
+  title: { color: colors.ink, fontSize: font.heading, fontWeight: '800', lineHeight: 26 },
+  hint: { color: colors.muted, fontSize: font.caption, lineHeight: 19, marginBottom: space.sm },
+  label: { color: colors.ink, fontSize: font.label, fontWeight: '700', lineHeight: 20 },
+  input: { minHeight: layout.control, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: 10, color: colors.ink, backgroundColor: colors.background, fontSize: 16 },
+  notice: { color: colors.rose, fontSize: font.label, lineHeight: 21 },
+  button: { minHeight: layout.controlLarge, backgroundColor: colors.yellow, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', marginTop: space.sm },
+  disabled: { opacity: 0.5 }, buttonText: { color: colors.ink, fontWeight: '800', fontSize: font.body },
+  link: { minHeight: layout.control, alignItems: 'center', justifyContent: 'center' },
+  linkText: { color: colors.ink, fontWeight: '700', fontSize: font.label },
 });

@@ -5,7 +5,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors } from './theme';
+import { colors, font, layout, radius, space } from './theme';
+import { workStyles } from './WorkFields';
 import { LibraryScreen, type LibraryHandle } from '../library/LibraryScreen';
 import { WritingScreen, type WritingHandle } from '../writing/WritingScreen';
 import { DailyWritingScreen } from '../writing/DailyWritingScreen';
@@ -114,14 +115,14 @@ function RecordingScreen(props: RecorderViewProps) {
           accessibilityState={{ disabled, busy }}
           disabled={disabled} onPress={action}
           style={({ pressed }) => [
-            styles.recordButton, recording && styles.stopButton,
-            disabled && styles.disabledButton, pressed && !disabled && styles.pressedButton,
+            workStyles.button, workStyles.buttonLarge, recording && styles.stopButton,
+            disabled && workStyles.disabled, pressed && !disabled && workStyles.pressed,
           ]}
           testID={retry ? 'retry-save' : 'record-action'}
         >
-          {busy ? <ActivityIndicator color={colors.muted} />
+          {busy ? <ActivityIndicator color={colors.ink} />
             : <Ionicons name={iconName} size={20} color={recording ? colors.white : colors.ink} />}
-          <Text style={[styles.recordButtonText, recording && styles.stopButtonText, disabled && styles.disabledButtonText]}>
+          <Text style={[workStyles.buttonText, workStyles.buttonLargeText, styles.shrinkText, recording && styles.stopButtonText]}>
             {actionLabel}
           </Text>
         </Pressable>
@@ -130,12 +131,13 @@ function RecordingScreen(props: RecorderViewProps) {
             accessibilityRole="button" accessibilityLabel="녹음 파일 올리기"
             accessibilityState={{ disabled: !canImport, busy: props.importBusy }}
             disabled={!canImport} onPress={props.onImport}
-            style={({ pressed }) => [styles.importButton, !canImport && styles.disabledButton, pressed && canImport && styles.pressedButton]}
+            style={({ pressed }) => [workStyles.button, workStyles.secondary, styles.importButton,
+              !canImport && workStyles.disabled, pressed && canImport && workStyles.pressed]}
             testID="import-audio"
           >
-            {props.importBusy ? <ActivityIndicator color={colors.muted} />
+            {props.importBusy ? <ActivityIndicator color={colors.ink} />
               : <Ionicons name="cloud-upload-outline" size={18} color={colors.ink} />}
-            <Text style={styles.importButtonText}>{props.importBusy ? '올리는 중…' : '녹음 파일 올리기'}</Text>
+            <Text style={[workStyles.buttonText, styles.shrinkText]}>{props.importBusy ? '올리는 중…' : '녹음 파일 올리기'}</Text>
           </Pressable>
         )}
         <Text style={styles.recorderHint}>
@@ -148,11 +150,11 @@ function RecordingScreen(props: RecorderViewProps) {
       {props.message && (
         <View
           accessibilityLiveRegion="polite" accessibilityRole={failed ? 'alert' : undefined}
-          style={[styles.notice, failed ? styles.errorNotice : styles.successNotice]}
+          style={[workStyles.notice, failed ? workStyles.noticeError : workStyles.noticeSuccess]}
           testID="recording-message"
         >
-          <Ionicons name={failed ? 'information-circle-outline' : 'checkmark-circle-outline'} color={failed ? colors.rose : colors.greenInk} size={20} />
-          <Text style={[styles.noticeText, failed && styles.errorNoticeText]}>{props.message}</Text>
+          <Ionicons name={failed ? 'information-circle-outline' : 'checkmark-circle-outline'} color={failed ? colors.roseInk : colors.greenInk} size={18} />
+          <Text style={[workStyles.noticeText, failed ? workStyles.noticeErrorText : workStyles.noticeSuccessText]}>{props.message}</Text>
         </View>
       )}
 
@@ -263,7 +265,7 @@ export function PatPatAppView(props: RecorderViewProps & { writingServices?: Wri
             <Text style={styles.dateText}>{props.dateLabel}</Text>
           </View>
           {props.account && <Pressable accessibilityRole="button" accessibilityLabel="설정 열기"
-            style={{ padding: 10 }} onPress={() => { void openSettings(); }}>
+            style={({ pressed }) => [styles.headerIcon, pressed && styles.subtlePressed]} onPress={() => { void openSettings(); }}>
             <Ionicons name="settings-outline" size={23} color={colors.ink} />
           </Pressable>}
         </View>
@@ -285,17 +287,22 @@ export function PatPatAppView(props: RecorderViewProps & { writingServices?: Wri
           <LibraryScreen account={props.account} ref={libraryRef} apiV2={apiV2} journalSource={props.writingServices?.journals}
             onGoToRecording={() => { void selectTab('record'); }} />
         ) : tab === 'record' ? (
-          <ScrollView key={tab} contentContainerStyle={[styles.scrollContent, tab === 'record' && styles.recordingScrollContent]} showsVerticalScrollIndicator={false} style={styles.scrollView}>
-            <RecordingScreen {...props} />
-          </ScrollView>
+          <View style={styles.scrollView}>
+            <View style={workStyles.pageHeader}>
+              <Text accessibilityRole="header" style={workStyles.heading}>녹음</Text>
+            </View>
+            <ScrollView key={tab} contentContainerStyle={workStyles.content} showsVerticalScrollIndicator={false} style={styles.scrollView}>
+              <RecordingScreen {...props} />
+            </ScrollView>
+          </View>
         ) : null}
         {tabNotice && (
-          <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.tabNotice}>
-            <Ionicons name="information-circle-outline" size={17} color={colors.ink} />
-            <Text style={styles.tabNoticeText}>{tabNotice}</Text>
+          <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={[workStyles.notice, styles.tabNotice]}>
+            <Ionicons name="information-circle-outline" size={18} color={colors.ink} />
+            <Text style={workStyles.noticeText}>{tabNotice}</Text>
           </View>
         )}
-        <View style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+        <View style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
           {tabs.map((item) => {
             const selected = tab === item.key;
             return (
@@ -320,53 +327,46 @@ export function PatPatAppView(props: RecorderViewProps & { writingServices?: Wri
 
 const styles = StyleSheet.create({
   appBackground: { flex: 1, backgroundColor: colors.background },
-  appFrame: { flex: 1, width: '100%', maxWidth: 540, alignSelf: 'center' },
-  appHeader: { minHeight: 74, paddingHorizontal: 24, paddingVertical: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 9, flexShrink: 1 },
-  brandLogoFrame: { width: 60, height: 52, flexShrink: 0, overflow: 'hidden', borderRadius: 12, backgroundColor: colors.white },
+  appFrame: { flex: 1, width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center' },
+  appHeader: { paddingHorizontal: layout.gutter, paddingVertical: space.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 1 },
+  brandLogoFrame: { width: 60, height: 52, flexShrink: 0, overflow: 'hidden', borderRadius: radius.md, backgroundColor: colors.white },
   // Frame the supplied illustration by hiding its outer whitespace; keep the asset unchanged.
   brandLogo: { width: 114, height: 76, position: 'absolute', left: -27, top: -12 },
-  brandName: { fontSize: 27, fontWeight: '900', color: colors.ink, letterSpacing: -1.2, flexShrink: 1 },
-  dateBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 },
-  dateText: { fontSize: 11, color: colors.muted, fontWeight: '500', flexShrink: 1 },
+  brandName: { fontSize: 28, fontWeight: '900', color: colors.ink, letterSpacing: -1.2, flexShrink: 1 },
+  dateBadge: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexShrink: 1 },
+  dateText: { fontSize: font.small, color: colors.muted, fontWeight: '500', flexShrink: 1 },
+  // 아이콘은 본문 오른쪽 끝선에 맞추고, 누르는 범위는 46×46을 유지한다.
+  headerIcon: { width: layout.control, height: layout.control, alignItems: 'center', justifyContent: 'center', marginRight: -11 },
   writingContainer: { flex: 1 }, hiddenScreen: { display: 'none' },
-  scrollView: { flex: 1 }, scrollContent: { paddingHorizontal: 24, paddingTop: 8, paddingBottom: 20 },
-  recordingScrollContent: { flexGrow: 1, justifyContent: 'center', paddingTop: 24, paddingBottom: 32 },
-  recorderCard: { backgroundColor: colors.white, borderRadius: 28, paddingHorizontal: 22, paddingTop: 22, paddingBottom: 18, borderWidth: 1, borderColor: '#F3EDE2', shadowColor: '#6C4F20', shadowOpacity: 0.035, shadowOffset: { width: 0, height: 6 }, shadowRadius: 15, elevation: 1 },
-  cardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  cardTitle: { color: colors.ink, fontWeight: '700', fontSize: 14 },
-  localBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F8F7F3', borderRadius: 20, paddingHorizontal: 8, paddingVertical: 5 },
-  localBadgeText: { fontSize: 10, color: colors.muted },
-  microphoneBackdrop: { width: 112, height: 112, borderRadius: 56, backgroundColor: '#FFF9E8', alignSelf: 'center', alignItems: 'center', justifyContent: 'center', marginTop: 23, marginBottom: 12 },
-  microphoneBackdropRecording: { backgroundColor: '#FFF2F0' },
+  scrollView: { flex: 1 },
+  recorderCard: { backgroundColor: colors.white, borderRadius: radius.lg, padding: space.xl, borderWidth: 1, borderColor: colors.line },
+  cardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
+  cardTitle: { color: colors.ink, fontWeight: '700', fontSize: font.subheading },
+  localBadge: { flexDirection: 'row', alignItems: 'center', gap: space.xs, backgroundColor: colors.surfaceMuted, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 5 },
+  localBadgeText: { fontSize: font.small, color: colors.muted },
+  microphoneBackdrop: { width: 112, height: 112, borderRadius: 56, backgroundColor: colors.cream, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', marginTop: space.xl, marginBottom: space.md },
+  microphoneBackdropRecording: { backgroundColor: colors.roseLight },
   microphoneCircle: { width: 86, height: 86, borderRadius: 43, backgroundColor: colors.yellowLight, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#F8E4AF' },
   microphoneCircleRecording: { backgroundColor: colors.pink, borderColor: '#F6D2D3' },
   microphoneAccent: { position: 'absolute', width: 29, height: 29, borderRadius: 15, right: 0, top: 9, backgroundColor: colors.yellow, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: colors.white },
   microphoneAccentRecording: { backgroundColor: colors.rose },
   timer: { color: colors.ink, fontSize: 48, lineHeight: 61, fontWeight: '600', letterSpacing: 1.5, textAlign: 'center', fontVariant: ['tabular-nums'], fontFamily: Platform.OS === 'ios' ? 'Menlo' : Platform.OS === 'android' ? 'monospace' : undefined },
-  statusLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, marginBottom: 24, minHeight: 21 },
-  recorderStatus: { color: colors.muted, fontSize: 12, textAlign: 'center', lineHeight: 20 },
+  statusLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs, marginBottom: space.xl, minHeight: 21 },
+  recorderStatus: { color: colors.muted, fontSize: font.caption, textAlign: 'center', lineHeight: 19 },
   recorderStatusRecording: { color: colors.rose },
   recordingDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.rose },
-  recordButton: { minHeight: 54, backgroundColor: colors.yellow, borderRadius: 17, paddingHorizontal: 15, paddingVertical: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  stopButton: { backgroundColor: colors.rose }, disabledButton: { backgroundColor: colors.disabled },
-  pressedButton: { opacity: 0.8, transform: [{ scale: 0.985 }] },
-  recordButtonText: { fontSize: 15, fontWeight: '800', color: colors.ink, flexShrink: 1 },
-  stopButtonText: { color: colors.white }, disabledButtonText: { color: colors.muted },
-  importButton: { minHeight: 46, marginTop: 10, borderRadius: 17, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  importButtonText: { fontSize: 14, fontWeight: '600', color: colors.ink, flexShrink: 1 },
-  recorderHint: { color: colors.muted, fontSize: 10, lineHeight: 18, textAlign: 'center', marginTop: 11 },
-  notice: { borderRadius: 17, paddingHorizontal: 15, paddingVertical: 13, flexDirection: 'row', gap: 8, alignItems: 'flex-start', marginTop: 14 },
-  successNotice: { backgroundColor: colors.green }, errorNotice: { backgroundColor: '#FFF0EC' },
-  noticeText: { color: colors.greenInk, fontSize: 12, lineHeight: 20, flex: 1 },
-  errorNoticeText: { color: '#984542' },
+  stopButton: { backgroundColor: colors.rose },
+  stopButtonText: { color: colors.white },
+  shrinkText: { flexShrink: 1 },
+  importButton: { marginTop: space.sm },
+  recorderHint: { color: colors.muted, fontSize: font.small, lineHeight: 18, textAlign: 'center', marginTop: space.md },
   subtlePressed: { opacity: 0.6 },
-  tabNotice: { marginHorizontal: 16, marginBottom: 8, paddingVertical: 11, paddingHorizontal: 13, borderRadius: 14, backgroundColor: colors.yellowLight, flexDirection: 'row', gap: 7, alignItems: 'flex-start' },
-  tabNoticeText: { color: colors.ink, fontSize: 11, lineHeight: 18, flex: 1 },
-  tabBar: { flexDirection: 'row', backgroundColor: colors.white, paddingTop: 11, borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: 14 },
-  tab: { flex: 1, alignItems: 'center', gap: 4, minHeight: 53, paddingHorizontal: 2 },
-  tabIcon: { width: 51, minHeight: 31, paddingVertical: 4, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  tabNotice: { marginHorizontal: layout.gutter, marginBottom: space.sm },
+  tabBar: { flexDirection: 'row', backgroundColor: colors.white, paddingTop: space.sm, borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: space.md },
+  tab: { flex: 1, alignItems: 'center', gap: space.xs, minHeight: 53, paddingHorizontal: 2 },
+  tabIcon: { width: 56, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   selectedTabIcon: { backgroundColor: colors.yellowLight },
-  tabLabel: { color: colors.muted, fontSize: 10, lineHeight: 16, textAlign: 'center' },
+  tabLabel: { color: colors.muted, fontSize: font.small, lineHeight: 16, textAlign: 'center' },
   selectedTabLabel: { color: colors.ink, fontWeight: '800' },
 });

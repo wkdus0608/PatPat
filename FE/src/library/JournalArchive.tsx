@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { JournalArchiveEntry } from '../api/v2';
 import { DateArrow, DatePicker } from '../ui/DatePicker';
+import { layout, space } from '../ui/theme';
 import { WorkMessage, workStyles } from '../ui/WorkFields';
 import { hasRoom, pageSize, type Box } from './archiveLayout';
 
@@ -32,13 +33,13 @@ export function JournalArchive({ records }: { records: JournalArchiveEntry[] }) 
   }
 
   return <View style={styles.fill}>
-    <View style={styles.dateRow}>
+    <View style={[workStyles.stepper, styles.dateRow]}>
       <DateArrow name="chevron-back" label="이전 관찰일지 날짜" disabled={!width || index === 0}
         onPress={() => move(index - 1)} />
-      <View style={styles.dateLabel} accessibilityLiveRegion="polite">
+      <View style={[workStyles.stepperValue, styles.dateLabel]} accessibilityLiveRegion="polite">
         <DatePicker label="관찰일지 날짜" value={pages[index].date} onChange={chooseDate} compact
           min={pages[0].date} max={pages[pages.length - 1].date} availableDates={dates} disabled={!width} />
-        <Text style={workStyles.hint}>{index + 1} / {pages.length}</Text>
+        <Text style={[workStyles.hint, styles.count]}>{index + 1} / {pages.length}</Text>
       </View>
       <DateArrow name="chevron-forward" label="다음 관찰일지 날짜" disabled={!width || index === pages.length - 1}
         onPress={() => move(index + 1)} />
@@ -72,7 +73,9 @@ export function JournalArchive({ records }: { records: JournalArchiveEntry[] }) 
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  dateRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 24, gap: 10 },
-  dateLabel: { alignItems: 'center' },
-  page: { paddingHorizontal: 24, paddingTop: 14, paddingBottom: 28, gap: 12 },
+  // 날짜 칸 아래에 쪽수가 붙으므로 화살표는 날짜 칸과 같은 높이(위쪽)에 맞춘다.
+  dateRow: { paddingHorizontal: layout.gutter, alignItems: 'flex-start' },
+  dateLabel: { gap: space.xs },
+  count: { textAlign: 'center' },
+  page: { paddingHorizontal: layout.gutter, paddingTop: space.lg, paddingBottom: space.xxl, gap: space.lg },
 });

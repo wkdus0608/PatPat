@@ -9,7 +9,7 @@ import { DateArrow, DatePicker, shiftDate, todayDate } from '../ui/DatePicker';
 import { bulkMessage, confirmReviewing } from './bulkConfirm';
 import { elapsedText } from './elapsed';
 import { WorkButton, WorkChoice, WorkField, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
-import { colors } from '../ui/theme';
+import { colors, radius, space } from '../ui/theme';
 import { NoticeReview, jobMessage, waitForJob } from './NoticeReview';
 import { NoticeRecordingList, useNoticeRecordings } from './NoticeRecordings';
 import { RecordingRunPanel, recordingRunWorking } from './RecordingRunPanel';
@@ -75,9 +75,9 @@ function ReviewQuestions({ flags, busy, onAnswer, onReopen, onDirty }: {
         <Text style={workStyles.title}>작성 전에 확인할 내용</Text>
         <WorkMessage>교사가 확인한 답을 초안에 반영해요.</WorkMessage>
       </> : <WorkMessage>확인할 질문이 없어요.</WorkMessage>}
-      {questions.length > 1 && <View style={styles.questionNav}>
+      {questions.length > 1 && <View style={workStyles.stepper}>
         <DateArrow name="chevron-back" label="이전 질문" disabled={index === 0} onPress={() => setCurrent(index - 1)} />
-        <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={styles.questionCount}>
+        <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={[workStyles.title, workStyles.stepperLabel]}>
           질문 {index + 1} / {questions.length}{done(questions[index]) ? ' · 답변함' : ''}
         </Text>
         <DateArrow name="chevron-forward" label="다음 질문" disabled={index === questions.length - 1}
@@ -373,9 +373,11 @@ export function NoticeWorkspace({ account, api, active, rosterVersion, onJournal
 
   return (
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={workStyles.content}>
-      <View style={styles.dateRow}>
+      <View style={workStyles.stepper}>
         <DateArrow name="chevron-back" label="이전 날짜" disabled={action.busy} onPress={() => changeDay(shiftDate(day, -1))} />
-        <DatePicker label="알림장 날짜" value={day} onChange={changeDay} compact disabled={action.busy} />
+        <View style={workStyles.stepperValue}>
+          <DatePicker label="알림장 날짜" value={day} onChange={changeDay} compact disabled={action.busy} />
+        </View>
         <DateArrow name="chevron-forward" label="다음 날짜" disabled={action.busy} onPress={() => changeDay(shiftDate(day, 1))} />
       </View>
       {!session && (loadFailed ? <WorkMessage error>알림장을 불러오지 못했어요.</WorkMessage>
@@ -491,10 +493,7 @@ export function NoticeWorkspace({ account, api, active, rosterVersion, onJournal
 }
 
 const styles = StyleSheet.create({
-  dateRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 9 },
-  presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  absentShade: { borderRadius: 17, backgroundColor: '#211D1926' },
+  presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  absentShade: { borderRadius: radius.lg, backgroundColor: colors.shade },
   regenerateAction: { alignSelf: 'flex-end' },
-  questionNav: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 9 },
-  questionCount: { flex: 1, textAlign: 'center', color: colors.ink, fontSize: 15, fontWeight: '700' },
 });

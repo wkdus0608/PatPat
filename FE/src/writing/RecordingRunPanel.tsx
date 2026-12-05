@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ActivityIndicator, Modal, StyleSheet, Text, View } from 'react-native';
 import type { RecordingCandidate, RecordingRun } from '../api/v2';
-import { colors } from '../ui/theme';
+import { colors, space } from '../ui/theme';
 import { WorkButton, WorkMessage, workStyles } from '../ui/WorkFields';
 import { jobMessage } from './NoticeReview';
 
@@ -57,8 +57,8 @@ export function RecordingRunPanel({ run, busy, recordings, onRetry, onApply, onD
     </View>)}
     <WorkButton label="남은 초안 닫기" secondary disabled={busy} onPress={onDismiss} />
     {replacing && <Modal transparent animationType="fade" onRequestClose={() => setReplacing(null)}>
-      <View style={styles.backdrop}>
-        <View accessibilityViewIsModal style={[workStyles.panel, styles.dialog]}>
+      <View style={workStyles.overlay}>
+        <View accessibilityViewIsModal style={workStyles.dialog}>
           <Text accessibilityRole="header" style={workStyles.title}>{replacing.child_name} 알림장을 교체할까요?</Text>
           <WorkMessage>반영하면 이전 알림장이 작성 화면에서 삭제되고 새 초안으로 바뀝니다.</WorkMessage>
           <View style={styles.actions}>
@@ -76,7 +76,5 @@ export function RecordingRunPanel({ run, busy, recordings, onRetry, onApply, onD
 }
 
 const styles = StyleSheet.create({
-  actions: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 },
-  backdrop: { flex: 1, backgroundColor: '#49372C66', justifyContent: 'center', alignItems: 'center', padding: 22 },
-  dialog: { width: '100%', maxWidth: 410, padding: 20 },
+  actions: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: space.sm },
 });

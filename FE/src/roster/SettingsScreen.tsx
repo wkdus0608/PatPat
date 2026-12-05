@@ -5,7 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Child } from '../api/client';
 import type { Account } from '../auth/controller';
 import type { V2Api } from '../api/v2';
-import { colors } from '../ui/theme';
+import { colors, font, layout, radius, space } from '../ui/theme';
+import { workStyles } from '../ui/WorkFields';
 import { WritingPreferencesEditor } from '../writing/WritingPreferences';
 import {
   getCharacteristicsEntry, getTeacherDocumentEntry, hasUnsavedTeacherDocuments,
@@ -91,7 +92,7 @@ function SettingsDialogView({ state, account, onResolveDialog }: SettingsViewPro
   return <View style={styles.dialogOverlay} testID="settings-dialog-overlay">
     <ScrollView style={styles.dialogScroll} contentContainerStyle={styles.dialogCard} keyboardShouldPersistTaps="handled"
       accessibilityViewIsModal aria-modal accessibilityRole="alert" testID="settings-dialog">
-      <Text style={styles.subtitle}>{dialog.kind === 'saved' ? '저장 완료' : dialog.kind === 'saveFailed' ? '저장 확인' : '잠깐 확인해 주세요'}</Text>
+      <Text style={workStyles.section}>{dialog.kind === 'saved' ? '저장 완료' : dialog.kind === 'saveFailed' ? '저장 확인' : '잠깐 확인해 주세요'}</Text>
       <Text style={styles.dialogMessage}>{message}</Text>
       <View style={styles.dialogActions}>
         {actions.map(({ action, label, primary }) => <Pressable key={action} accessibilityRole="button" accessibilityLabel={label}
@@ -126,10 +127,10 @@ function SettingsEditorLayout({ title, titleInHeader, backLabel, backId, disable
         <Ionicons name="chevron-back" size={20} color={colors.ink} />
         <Text style={styles.label}>뒤로</Text>
       </Pressable>
-      {titleInHeader && <Text accessibilityRole="header" style={[styles.title, styles.editorHeaderTitle]}>{title}</Text>}
+      {titleInHeader && <Text accessibilityRole="header" style={[workStyles.heading, styles.editorHeaderTitle]}>{title}</Text>}
     </View>
     <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      {!titleInHeader && <Text accessibilityRole="header" style={styles.title}>{title}</Text>}
+      {!titleInHeader && <Text accessibilityRole="header" style={workStyles.heading}>{title}</Text>}
       {children}
     </ScrollView>
   </>;
@@ -144,9 +145,9 @@ function ReferenceEditor(props: ReferenceEditorProps) {
         : entry.loadState === 'ready' && entry.savedText !== null ? '저장됨' : null;
   return <SettingsEditorLayout title={props.title} titleInHeader={props.subjectName !== undefined}
     backLabel={props.backLabel} backId={prefix + '-back'} disabled={props.navigationBlocked} onBack={props.onBack}>
-      {props.subjectName !== undefined && <Text style={styles.subtitle} testID={prefix + '-child-name'}>{props.subjectName}</Text>}
+      {props.subjectName !== undefined && <Text style={workStyles.section} testID={prefix + '-child-name'}>{props.subjectName}</Text>}
       <View style={styles.card} testID={prefix + '-card'}>
-        <Text style={styles.subtitle}>{props.prompt}</Text>
+        <Text style={workStyles.section}>{props.prompt}</Text>
         <Text style={styles.hint}>{props.hint}</Text>
         <TextInput key={props.inputKey} accessibilityLabel={props.title}
           accessibilityState={{ disabled: props.busy }} aria-disabled={props.busy} placeholder={props.placeholder}
@@ -213,7 +214,7 @@ function SettingsContent(props: SettingsViewProps) {
   const canAdd = !busy && state.loaded && !state.selecting && !!props.name.trim();
   return <>
     <View style={styles.header}>
-      <Text style={styles.title}>설정</Text>
+      <Text accessibilityRole="header" style={workStyles.heading}>설정</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="설정 닫기" disabled={navigationBlocked}
         accessibilityState={{ disabled: navigationBlocked }} style={styles.smallButton} onPress={props.onBack}
         testID="settings-close"><Text style={styles.label}>닫기</Text></Pressable>
@@ -239,12 +240,12 @@ function SettingsContent(props: SettingsViewProps) {
         </Pressable>}
         <Pressable accessibilityRole="button" accessibilityLabel="로그아웃" disabled={busy}
           accessibilityState={{ disabled: busy }} style={styles.smallButton} onPress={props.onLogout} testID="settings-logout">
-          <Text style={styles.danger}>{account.busy ? '로그아웃 중…' : '로그아웃'}</Text>
+          <Text style={[styles.label, styles.dangerLabel]}>{account.busy ? '로그아웃 중…' : '로그아웃'}</Text>
         </Pressable>
         {account.notice && <Text accessibilityRole="alert" style={styles.danger}>{account.notice}</Text>}
       </View>
       <View style={styles.card}>
-        <Text style={styles.subtitle}>아동 명단</Text>
+        <Text style={workStyles.section}>아동 명단</Text>
         <Text style={styles.hint}>등록한 아동의 명단으로 관찰일지를 작성해요.</Text>
         <TextInput accessibilityLabel="새 아동 이름" placeholder="아동 이름" value={props.name}
           onChangeText={props.onNameChange} editable={!busy && !state.selecting} style={styles.input}
@@ -285,14 +286,14 @@ function SettingsContent(props: SettingsViewProps) {
         <Pressable accessibilityRole="button" accessibilityLabel="삭제 확인" disabled={busy}
           accessibilityState={{ disabled: busy, busy: state.saving }} style={[styles.button, styles.deleteButton, busy && styles.disabled]}
           onPress={props.onDelete} testID="settings-delete-confirm">
-          {state.saving ? <ActivityIndicator color={colors.ink} /> : <Text style={styles.danger}>삭제</Text>}
+          {state.saving ? <ActivityIndicator color={colors.ink} /> : <Text style={[styles.label, styles.dangerLabel]}>삭제</Text>}
         </Pressable>
       </View> : <>
         <Text style={styles.hint}>{state.selectedIds.length}명 선택</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="선택한 아동 삭제" disabled={busy || state.selectedIds.length === 0}
           accessibilityState={{ disabled: busy || state.selectedIds.length === 0 }}
           style={[styles.button, (busy || state.selectedIds.length === 0) && styles.disabled]}
-          onPress={props.onRequestDelete} testID="settings-delete-selected"><Text style={styles.danger}>선택한 아동 삭제</Text></Pressable>
+          onPress={props.onRequestDelete} testID="settings-delete-selected"><Text style={[styles.label, styles.dangerLabel]}>선택한 아동 삭제</Text></Pressable>
       </>}
     </View>}
   </>;
@@ -355,38 +356,41 @@ export const SettingsScreen = forwardRef<SettingsHandle, {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   page: { flex: 1, backgroundColor: colors.background },
-  header: { width: '100%', maxWidth: 540, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24 },
-  scroll: { flex: 1, width: '100%', maxWidth: 540, alignSelf: 'center' },
-  title: { color: colors.ink, fontSize: 24, fontWeight: '800' },
-  subtitle: { color: colors.ink, fontSize: 19, fontWeight: '700' },
-  content: { padding: 24, gap: 18, paddingBottom: 24 },
-  card: { backgroundColor: colors.white, padding: 20, borderRadius: 20, gap: 14 },
-  label: { color: colors.ink, fontWeight: '600', fontSize: 15 },
-  hint: { color: colors.muted, lineHeight: 21 }, danger: { color: colors.rose, lineHeight: 21 },
-  input: { minHeight: 48, padding: 12, borderWidth: 1, borderColor: colors.line, borderRadius: 12, color: colors.ink },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
-  tools: { flexDirection: 'row', alignItems: 'center' }, count: { color: colors.muted, fontSize: 13 },
-  button: { backgroundColor: colors.yellow, padding: 14, alignItems: 'center', justifyContent: 'center', borderRadius: 12, minHeight: 48 },
-  smallButton: { padding: 12, minHeight: 44, justifyContent: 'center' }, disabled: { opacity: 0.45 },
-  child: { borderTopWidth: 1, borderColor: colors.line, paddingVertical: 14, flexDirection: 'row', gap: 12, alignItems: 'center', minHeight: 64 },
-  childName: { flex: 1, minWidth: 0, color: colors.ink, fontWeight: '600', fontSize: 15, lineHeight: 23 },
-  avatar: { width: 38, height: 38, borderRadius: 19, backgroundColor: colors.yellowLight, alignItems: 'center', justifyContent: 'center' },
-  selectedChild: { backgroundColor: '#FFF9E8' }, pressed: { opacity: 0.6 },
-  confirm: { backgroundColor: colors.yellowLight, padding: 16, borderRadius: 12, gap: 12 },
-  footer: { width: '100%', maxWidth: 540, alignSelf: 'center', padding: 20, gap: 10, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.white },
+  header: { width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: layout.gutter },
+  scroll: { flex: 1, width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center' },
+  content: { paddingHorizontal: layout.gutter, paddingTop: space.lg, paddingBottom: space.xxl, gap: space.lg },
+  // 작성 화면의 카드(workStyles.panel)와 같은 모양
+  card: { backgroundColor: colors.white, padding: space.lg, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, gap: space.md },
+  label: { color: colors.ink, fontWeight: '700', fontSize: font.label, lineHeight: 20 },
+  hint: { color: colors.muted, fontSize: font.caption, lineHeight: 19 },
+  danger: { color: colors.rose, fontSize: font.label, lineHeight: 21 },
+  dangerLabel: { color: colors.rose },
+  input: { minHeight: layout.control, paddingHorizontal: space.md, paddingVertical: 10, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, backgroundColor: colors.background, color: colors.ink, fontSize: 16 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, flexWrap: 'wrap' },
+  tools: { flexDirection: 'row', alignItems: 'center', gap: space.sm }, count: { color: colors.muted, fontSize: font.caption },
+  // 기본 버튼(노랑)과 보조 버튼(흰 바탕·테두리)은 작성 화면의 버튼과 같은 크기다.
+  button: { backgroundColor: colors.yellow, minHeight: layout.control, paddingHorizontal: space.lg, paddingVertical: 10, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md },
+  smallButton: { minHeight: layout.control, paddingHorizontal: space.lg, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line },
+  disabled: { opacity: 0.5 },
+  child: { borderTopWidth: 1, borderColor: colors.line, paddingVertical: space.md, flexDirection: 'row', gap: space.md, alignItems: 'center', minHeight: 64 },
+  childName: { flex: 1, minWidth: 0, color: colors.ink, fontWeight: '600', fontSize: font.body, lineHeight: 22 },
+  avatar: { width: 40, height: 40, borderRadius: radius.pill, backgroundColor: colors.yellowLight, alignItems: 'center', justifyContent: 'center' },
+  selectedChild: { backgroundColor: colors.cream }, pressed: { opacity: 0.78 },
+  confirm: { backgroundColor: colors.yellowLight, padding: space.lg, borderRadius: radius.md, gap: space.md },
+  footer: { width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center', paddingHorizontal: layout.gutter, paddingVertical: space.lg, gap: space.sm, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.white },
   deleteButton: { flex: 1 },
-  characteristicsAction: { minHeight: 44, paddingHorizontal: 10, borderRadius: 10, backgroundColor: colors.yellowLight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, flexShrink: 0 },
-  characteristicsActionText: { color: colors.ink, fontWeight: '600', fontSize: 13 },
-  teacherAction: { minHeight: 48, padding: 14, borderRadius: 12, backgroundColor: colors.yellowLight, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  characteristicsAction: { minHeight: layout.chip, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs, flexShrink: 0 },
+  characteristicsActionText: { color: colors.ink, fontWeight: '700', fontSize: font.caption },
+  teacherAction: { minHeight: layout.control, paddingHorizontal: space.lg, paddingVertical: space.md, borderRadius: radius.md, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: space.md },
   teacherActionLabel: { flex: 1, flexShrink: 1 },
-  editorHeader: { justifyContent: 'flex-start', gap: 16 },
+  editorHeader: { justifyContent: 'flex-start', gap: space.lg },
   editorHeaderTitle: { flexShrink: 1 },
-  backButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 2 },
-  characteristicsInput: { minHeight: 240, fontSize: 15, lineHeight: 24 },
-  dialogOverlay: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: '#49372C66', padding: 24, justifyContent: 'center', alignItems: 'center' },
-  dialogScroll: { width: '100%', maxWidth: 440, maxHeight: '90%', flexGrow: 0, borderRadius: 20, backgroundColor: colors.white },
-  dialogCard: { padding: 24, gap: 18 },
-  dialogMessage: { color: colors.ink, fontSize: 15, lineHeight: 24 },
-  dialogActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 10 },
+  backButton: { minHeight: layout.control, flexDirection: 'row', alignItems: 'center', gap: 2 },
+  characteristicsInput: { minHeight: 240, fontSize: font.body, lineHeight: 24 },
+  dialogOverlay: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: colors.overlay, padding: space.xl, justifyContent: 'center', alignItems: 'center' },
+  dialogScroll: { width: '100%', maxWidth: layout.dialogWidth, maxHeight: '90%', flexGrow: 0, borderRadius: radius.lg, backgroundColor: colors.white },
+  dialogCard: { padding: space.xl, gap: space.lg },
+  dialogMessage: { color: colors.ink, fontSize: font.body, lineHeight: 22 },
+  dialogActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: space.sm },
   dialogButton: { minWidth: 88 },
 });

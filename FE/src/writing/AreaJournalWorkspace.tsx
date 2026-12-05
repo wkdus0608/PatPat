@@ -9,7 +9,7 @@ import {
   type V2Api,
 } from '../api/v2';
 import { DatePicker, todayDate } from '../ui/DatePicker';
-import { colors } from '../ui/theme';
+import { colors, space } from '../ui/theme';
 import { WorkButton, WorkChoice, WorkField, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
 import {
   AREA_JOURNAL_FLOW, ageHint, ageLabel, changedFields, defaultObservedDate, emptyForm, formOf, hasContent, isDirty, latestEntry,
@@ -188,11 +188,10 @@ export function AreaJournalWorkspace({ api, active, rosterVersion }: { api: V2Ap
 
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={workStyles.content}>
-      <WorkMessage>분기마다 아이별로 5영역을 한 건씩 채워요. 한 건은 {AREA_JOURNAL_FLOW}이 이어지는 한 단락이에요.</WorkMessage>
-      <View style={workStyles.between}>
+      <View style={workStyles.stepper}>
         <WorkButton label="이전 분기" icon="chevron-back" secondary disabled={!!editing}
           onPress={() => changeRange(shiftQuarter(range.from, -1))} />
-        <Text accessibilityRole="header" style={workStyles.title}>{quarterLabel(range)}</Text>
+        <Text accessibilityRole="header" style={[workStyles.title, workStyles.stepperLabel]}>{quarterLabel(range)}</Text>
         <WorkButton label="다음 분기" icon="chevron-forward" secondary disabled={!!editing}
           onPress={() => changeRange(shiftQuarter(range.from, 1))} />
       </View>
@@ -202,6 +201,7 @@ export function AreaJournalWorkspace({ api, active, rosterVersion }: { api: V2Ap
         <View style={styles.dateField}><DatePicker label="종료 날짜" value={range.to} min={range.from} disabled={!!editing}
           onChange={to => { if (to) changeRange({ ...range, to }); }} /></View>
       </View>
+      <WorkMessage>분기마다 아이별로 5영역을 한 건씩 채워요. 한 건은 {AREA_JOURNAL_FLOW}이 이어지는 한 단락이에요.</WorkMessage>
       {message && <WorkMessage>{message}</WorkMessage>}
       {error && <>
         <WorkMessage error>{error}</WorkMessage>
@@ -237,7 +237,7 @@ export function AreaJournalWorkspace({ api, active, rosterVersion }: { api: V2Ap
 }
 
 const styles = StyleSheet.create({
-  dates: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  dates: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
   dateField: { flex: 1, minWidth: 115 },
   paragraph: { minHeight: 220 },
   actions: { justifyContent: 'flex-end' },

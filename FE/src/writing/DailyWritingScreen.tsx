@@ -2,11 +2,13 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useState } fro
 import { StyleSheet, Text, View } from 'react-native';
 import type { V2Api } from '../api/v2';
 import type { Account } from '../auth/controller';
-import { WorkChoice, workStyles } from '../ui/WorkFields';
+import { WorkChoice, WorkSegment, workStyles } from '../ui/WorkFields';
 import { AreaJournalWorkspace } from './AreaJournalWorkspace';
 import { JournalWorkspace } from './JournalWorkspace';
 import { NoticeWorkspace } from './NoticeWorkspace';
 import type { WritingHandle } from './WritingScreen';
+
+const recordModes = ['알림장', '관찰일지'] as const;
 
 export const DailyWritingScreen = forwardRef<WritingHandle, {
   account: Account; api: V2Api; active: boolean; rosterVersion: number; onGoToRecording(): void;
@@ -27,12 +29,9 @@ export const DailyWritingScreen = forwardRef<WritingHandle, {
 
   return (
     <View style={styles.workspace}>
-      <View style={styles.modes}>
-        <Text style={workStyles.heading}>일지 작성</Text>
-        <View accessibilityRole="radiogroup" accessibilityLabel="기록 유형" style={workStyles.row}>
-          <WorkChoice label="알림장" selected={mode === '알림장'} onPress={() => setMode('알림장')} />
-          <WorkChoice label="관찰일지" selected={mode === '관찰일지'} onPress={() => setMode('관찰일지')} />
-        </View>
+      <View style={workStyles.pageHeader}>
+        <Text accessibilityRole="header" style={workStyles.heading}>일지 작성</Text>
+        <WorkSegment label="기록 유형" options={recordModes} value={mode} onChange={next => setMode(next)} />
         {mode === '관찰일지' && <View accessibilityRole="radiogroup" accessibilityLabel="관찰일지 보기" style={workStyles.row}>
           <WorkChoice label="분기 영역" selected={journalView === '분기 영역'} onPress={() => setJournalView('분기 영역')} />
           <WorkChoice label="날짜별 기록" selected={journalView === '날짜별 기록'} onPress={() => setJournalView('날짜별 기록')} />
@@ -57,5 +56,4 @@ export const DailyWritingScreen = forwardRef<WritingHandle, {
 const styles = StyleSheet.create({
   workspace: { flex: 1 },
   hidden: { display: 'none' },
-  modes: { paddingHorizontal: 22, paddingBottom: 6, gap: 9 },
 });

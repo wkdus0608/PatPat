@@ -15,7 +15,8 @@ import {
 
 import { recordingLabel } from '../recording/files';
 import type { SavedRecording } from '../recording/storage';
-import { colors } from '../ui/theme';
+import { colors, font, layout, radius, space } from '../ui/theme';
+import { workStyles } from '../ui/WorkFields';
 import { JournalArchive } from './JournalArchive';
 import { playbackTime } from './playbackTime';
 import type { JournalListItem, LibraryViewProps } from './types';
@@ -47,20 +48,20 @@ function Button({
   busy?: boolean;
   testID?: string;
 }) {
-  const ink = danger && !disabled ? colors.white : disabled ? colors.muted : colors.ink;
+  const ink = danger ? colors.white : colors.ink;
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={{ disabled, busy }} disabled={disabled} onPress={onPress}
       testID={testID}
       style={({ pressed }) => [
-        styles.button, secondary && styles.secondaryButton, danger && styles.dangerButton,
-        disabled && styles.disabledButton, pressed && !disabled && styles.pressed,
+        workStyles.button, styles.shrink, secondary && workStyles.secondary, danger && styles.dangerButton,
+        disabled && workStyles.disabled, pressed && !disabled && workStyles.pressed,
       ]}
     >
       {busy ? <ActivityIndicator size="small" color={ink} />
         : icon ? <Ionicons name={icon} size={19} color={ink} /> : null}
-      <Text style={[styles.buttonText, { color: ink }]}>{label}</Text>
+      <Text style={[workStyles.buttonText, styles.shrink, { color: ink }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -100,8 +101,8 @@ function Header({
           )}
         </View>
       )}
-      <Text accessibilityRole="header" style={styles.title}>{title}</Text>
-      {subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
+      <Text accessibilityRole="header" style={workStyles.heading}>{title}</Text>
+      {subtitle && <Text style={[workStyles.hint, styles.subtitle]}>{subtitle}</Text>}
     </View>
   );
 }
@@ -109,9 +110,9 @@ function Header({
 function Notice({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice} testID="library-notice">
-      <Ionicons name="information-circle-outline" size={20} color={colors.ink} />
-      <Text style={styles.noticeText}>{message}</Text>
+    <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={[workStyles.notice, styles.notice]} testID="library-notice">
+      <Ionicons name="information-circle-outline" size={18} color={colors.ink} />
+      <Text style={workStyles.noticeText}>{message}</Text>
     </View>
   );
 }
@@ -292,7 +293,7 @@ export function LibraryView({ state, actions, onGoToRecording }: LibraryViewProp
           <Header title="녹음 파일" subtitle="연결되어 있으면 새 녹음은 자동으로 서버에 저장돼요. 새로고침으로 바로 확인할 수 있어요."
             onBack={actions.back} onRefresh={actions.refresh} busy={locked} />
           {actions.importFiles && state.recordings.status !== 'unavailable' && (
-            <View style={{ marginBottom: 12 }}>
+            <View style={styles.importAction}>
               <Button label="녹음 파일 올리기 (여러 개 선택 가능)" icon="cloud-upload-outline" secondary
                 onPress={actions.importFiles} disabled={locked} busy={!!state.syncing} testID="library-import" />
             </View>
@@ -459,14 +460,14 @@ export function LibraryView({ state, actions, onGoToRecording }: LibraryViewProp
       <Modal visible={state.deletePrompt} transparent animationType="fade"
         onRequestClose={() => { if (!locked) actions.cancelDelete(); }}
       >
-        <View style={styles.modalBackdrop}>
-          <View accessibilityViewIsModal style={styles.modalCard}>
+        <View style={workStyles.overlay}>
+          <View accessibilityViewIsModal style={workStyles.dialog}>
             <View style={styles.deleteIcon}><Ionicons name="trash-outline" size={27} color={colors.rose} /></View>
             <Text accessibilityRole="header" style={styles.modalTitle}>녹음을 삭제할까요?</Text>
             <Text selectable style={styles.modalFileName}>{recording?.fileName}</Text>
             <Text style={styles.modalDescription}>삭제한 녹음은 복구할 수 없어요.{'\n'}파일을 확인한 뒤 삭제해 주세요.</Text>
             <Notice message={state.notice} />
-            {recording?.location === 'both' && <View style={{ gap: 8 }}>
+            {recording?.location === 'both' && <View style={styles.stack}>
               <Button label="기기에서만 삭제" secondary disabled={locked} onPress={() => actions.confirmDelete('device')} />
               <Button label="서버에서만 삭제" secondary disabled={locked} onPress={() => actions.confirmDelete('server')} />
             </View>}
@@ -484,69 +485,65 @@ export function LibraryView({ state, actions, onGoToRecording }: LibraryViewProp
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  content: { paddingHorizontal: 24, paddingTop: 5, paddingBottom: 30, flexGrow: 1 },
-  archiveHeader: { paddingHorizontal: 24, paddingTop: 5 },
-  header: { marginBottom: 24 },
-  navigationRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  backButton: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 44, paddingRight: 12 },
-  backLabel: { color: colors.ink, fontSize: 13, fontWeight: '600' },
-  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
-  title: { color: colors.ink, fontSize: 27, fontWeight: '800', letterSpacing: -1, lineHeight: 37 },
-  subtitle: { color: colors.muted, fontSize: 13, lineHeight: 22, marginTop: 8 },
-  homeCard: { flexDirection: 'row', alignItems: 'center', gap: 14, borderWidth: 1, borderColor: colors.line, borderRadius: 25, backgroundColor: colors.white, padding: 20, marginBottom: 15 },
-  homeIcon: { width: 58, height: 62, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  cardContent: { flex: 1, gap: 5 },
-  homeCardTitle: { color: colors.ink, fontSize: 17, fontWeight: '700', lineHeight: 25, letterSpacing: -0.45 },
-  cardDescription: { color: colors.muted, fontSize: 12, lineHeight: 20 },
-  notice: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 14, borderRadius: 16, backgroundColor: colors.yellowLight, marginBottom: 16 },
-  noticeText: { flex: 1, color: colors.ink, fontSize: 12, lineHeight: 20 },
-  stateCard: { backgroundColor: colors.white, paddingHorizontal: 24, paddingVertical: 34, borderRadius: 26, borderWidth: 1, borderColor: colors.line, alignItems: 'center', marginBottom: 14 },
-  stateIcon: { width: 84, height: 84, borderRadius: 30, backgroundColor: colors.yellowLight, alignItems: 'center', justifyContent: 'center', marginBottom: 22 },
-  stateTitle: { fontSize: 18, color: colors.ink, fontWeight: '700', textAlign: 'center', lineHeight: 28, letterSpacing: -0.5 },
-  stateMessage: { color: colors.muted, fontSize: 13, textAlign: 'center', lineHeight: 22, marginTop: 10 },
-  stateAction: { alignSelf: 'stretch', marginTop: 23 },
-  button: { backgroundColor: colors.yellow, borderRadius: 16, minHeight: 50, paddingHorizontal: 17, paddingVertical: 13, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, flexShrink: 1 },
-  secondaryButton: { backgroundColor: '#F6F3ED' },
+  // 다른 탭과 같은 좌우 여백·제목 위치를 쓴다.
+  content: { paddingHorizontal: layout.gutter, paddingTop: space.xs, paddingBottom: space.xxl, flexGrow: 1 },
+  archiveHeader: { paddingHorizontal: layout.gutter, paddingTop: space.xs },
+  header: { marginBottom: space.lg },
+  navigationRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: space.sm },
+  backButton: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: layout.control, paddingRight: space.md },
+  backLabel: { color: colors.ink, fontSize: font.label, fontWeight: '700' },
+  iconButton: { width: layout.control, height: layout.control, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill },
+  subtitle: { marginTop: space.xs },
+  homeCard: { flexDirection: 'row', alignItems: 'center', gap: space.md, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, backgroundColor: colors.white, padding: space.lg, marginBottom: space.md },
+  homeIcon: { width: 52, height: 52, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  cardContent: { flex: 1, gap: space.xs },
+  homeCardTitle: { color: colors.ink, fontSize: font.subheading, fontWeight: '700', lineHeight: 23 },
+  cardDescription: { color: colors.muted, fontSize: font.caption, lineHeight: 19 },
+  notice: { marginBottom: space.lg },
+  stateCard: { backgroundColor: colors.white, paddingHorizontal: space.xl, paddingVertical: 32, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, alignItems: 'center', marginBottom: space.md },
+  stateIcon: { width: 72, height: 72, borderRadius: radius.lg, backgroundColor: colors.yellowLight, alignItems: 'center', justifyContent: 'center', marginBottom: space.lg },
+  stateTitle: { fontSize: font.heading, color: colors.ink, fontWeight: '800', textAlign: 'center', lineHeight: 26 },
+  stateMessage: { color: colors.muted, fontSize: font.caption, textAlign: 'center', lineHeight: 19, marginTop: space.sm },
+  stateAction: { alignSelf: 'stretch', marginTop: space.xl },
+  shrink: { flexShrink: 1 },
   dangerButton: { backgroundColor: colors.rose },
-  disabledButton: { backgroundColor: colors.disabled },
-  buttonText: { fontWeight: '700', fontSize: 13, lineHeight: 20, flexShrink: 1 },
-  pressed: { opacity: 0.68 },
+  pressed: { opacity: 0.78 },
   disabledOpacity: { opacity: 0.5 },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12, backgroundColor: colors.background },
-  sectionTitle: { fontSize: 13, fontWeight: '700', lineHeight: 22, color: colors.ink },
-  sectionCount: { fontSize: 11, color: colors.muted },
-  listCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.white, borderRadius: 20, borderWidth: 1, borderColor: colors.line, padding: 15, marginBottom: 10 },
-  listIcon: { width: 43, height: 47, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  itemTitle: { color: colors.ink, fontSize: 14, fontWeight: '700', lineHeight: 22, flexShrink: 1 },
-  itemFileName: { color: colors.muted, fontSize: 11, lineHeight: 18 },
-  itemSubtitle: { color: colors.muted, fontSize: 12, lineHeight: 19 },
-  journalLabelRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 },
-  completeBadge: { backgroundColor: colors.green, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 },
-  completeBadgeText: { color: colors.greenInk, fontSize: 10, fontWeight: '700' },
-  journalCard: { backgroundColor: colors.white, borderRadius: 25, borderWidth: 1, borderColor: colors.line, padding: 23 },
-  overline: { color: colors.greenInk, fontSize: 12, fontWeight: '600' },
-  detailTitle: { color: colors.ink, fontSize: 22, fontWeight: '700', lineHeight: 33, marginTop: 9, letterSpacing: -0.5 },
-  metadata: { gap: 4, marginTop: 12 },
-  metadataText: { color: colors.muted, fontSize: 12, lineHeight: 19 },
-  divider: { height: 1, backgroundColor: colors.line, marginVertical: 21 },
-  finalText: { color: colors.ink, fontSize: 15, lineHeight: 28 },
-  playerCard: { alignItems: 'center', backgroundColor: colors.white, borderRadius: 27, padding: 23, borderWidth: 1, borderColor: colors.line },
-  playerIllustration: { width: 100, height: 100, borderRadius: 34, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.yellowLight, marginTop: 3, marginBottom: 23 },
-  recordingDate: { color: colors.muted, fontSize: 12, lineHeight: 19 },
-  detailFileName: { color: colors.muted, fontSize: 12, lineHeight: 21, textAlign: 'center', marginTop: 7, marginBottom: 27 },
-  progressTrack: { alignSelf: 'stretch', height: 7, borderRadius: 4, backgroundColor: '#F0EAE0', overflow: 'hidden' },
-  progressFill: { height: 7, borderRadius: 4, backgroundColor: '#DDB855' },
-  timeRow: { alignSelf: 'stretch', flexDirection: 'row', justifyContent: 'space-between', gap: 10, marginTop: 9, marginBottom: 22 },
-  timeText: { color: colors.muted, fontSize: 11, fontVariant: ['tabular-nums'] },
-  playbackActions: { alignSelf: 'stretch', flexDirection: 'row', gap: 10, justifyContent: 'center', marginBottom: 10 },
-  playerMessage: { color: colors.rose, fontSize: 12, lineHeight: 21, textAlign: 'center', marginBottom: 15 },
-  playerHelp: { color: colors.muted, fontSize: 12, lineHeight: 20, marginBottom: 15 },
-  deleteSection: { alignItems: 'center', marginTop: 21 },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(49, 37, 28, 0.42)', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  modalCard: { width: '100%', maxWidth: 420, backgroundColor: colors.background, borderRadius: 28, padding: 25 },
-  deleteIcon: { alignSelf: 'center', width: 65, height: 65, borderRadius: 23, backgroundColor: colors.pink, alignItems: 'center', justifyContent: 'center', marginBottom: 20 },
-  modalTitle: { color: colors.ink, fontSize: 21, fontWeight: '700', lineHeight: 31, textAlign: 'center' },
-  modalFileName: { color: colors.ink, fontSize: 12, lineHeight: 20, textAlign: 'center', marginTop: 12 },
-  modalDescription: { color: colors.muted, fontSize: 13, lineHeight: 23, textAlign: 'center', marginTop: 11, marginBottom: 23 },
-  modalActions: { flexDirection: 'row', gap: 10, justifyContent: 'center' },
+  importAction: { marginBottom: space.md },
+  stack: { gap: space.sm },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.md, backgroundColor: colors.background },
+  sectionTitle: { fontSize: font.label, fontWeight: '700', lineHeight: 20, color: colors.ink },
+  sectionCount: { fontSize: font.small, color: colors.muted },
+  listCard: { flexDirection: 'row', alignItems: 'center', gap: space.md, backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: space.lg, marginBottom: space.md },
+  listIcon: { width: 44, height: 44, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  itemTitle: { color: colors.ink, fontSize: font.label, fontWeight: '700', lineHeight: 20, flexShrink: 1 },
+  itemFileName: { color: colors.muted, fontSize: font.small, lineHeight: 17 },
+  itemSubtitle: { color: colors.muted, fontSize: font.small, lineHeight: 17 },
+  journalLabelRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm },
+  completeBadge: { backgroundColor: colors.green, borderRadius: radius.pill, paddingHorizontal: space.sm, paddingVertical: 2 },
+  completeBadgeText: { color: colors.greenInk, fontSize: font.small, fontWeight: '700' },
+  journalCard: { backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: space.xl },
+  overline: { color: colors.greenInk, fontSize: font.small, fontWeight: '700' },
+  detailTitle: { color: colors.ink, fontSize: font.heading, fontWeight: '800', lineHeight: 26, marginTop: space.sm },
+  metadata: { gap: space.xs, marginTop: space.md },
+  metadataText: { color: colors.muted, fontSize: font.small, lineHeight: 17 },
+  divider: { height: 1, backgroundColor: colors.line, marginVertical: space.xl },
+  finalText: { color: colors.ink, fontSize: font.body, lineHeight: 28 },
+  playerCard: { alignItems: 'center', backgroundColor: colors.white, borderRadius: radius.lg, padding: space.xl, borderWidth: 1, borderColor: colors.line },
+  playerIllustration: { width: 88, height: 88, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.yellowLight, marginBottom: space.xl },
+  recordingDate: { color: colors.muted, fontSize: font.small, lineHeight: 17 },
+  detailFileName: { color: colors.muted, fontSize: font.small, lineHeight: 17, textAlign: 'center', marginTop: space.sm, marginBottom: space.xl },
+  progressTrack: { alignSelf: 'stretch', height: 6, borderRadius: 3, backgroundColor: colors.line, overflow: 'hidden' },
+  progressFill: { height: 6, borderRadius: 3, backgroundColor: colors.ink },
+  timeRow: { alignSelf: 'stretch', flexDirection: 'row', justifyContent: 'space-between', gap: space.sm, marginTop: space.sm, marginBottom: space.xl },
+  timeText: { color: colors.muted, fontSize: font.small, fontVariant: ['tabular-nums'] },
+  playbackActions: { alignSelf: 'stretch', flexDirection: 'row', gap: space.sm, justifyContent: 'center', marginBottom: space.sm },
+  playerMessage: { color: colors.rose, fontSize: font.caption, lineHeight: 19, textAlign: 'center', marginBottom: space.md },
+  playerHelp: { color: colors.muted, fontSize: font.caption, lineHeight: 19, marginBottom: space.md },
+  deleteSection: { alignItems: 'center', marginTop: space.xl },
+  deleteIcon: { alignSelf: 'center', width: 64, height: 64, borderRadius: radius.lg, backgroundColor: colors.pink, alignItems: 'center', justifyContent: 'center', marginBottom: space.xs },
+  modalTitle: { color: colors.ink, fontSize: font.heading, fontWeight: '800', lineHeight: 26, textAlign: 'center' },
+  modalFileName: { color: colors.ink, fontSize: font.small, lineHeight: 17, textAlign: 'center' },
+  modalDescription: { color: colors.muted, fontSize: font.caption, lineHeight: 19, textAlign: 'center', marginBottom: space.sm },
+  modalActions: { flexDirection: 'row', gap: space.sm, justifyContent: 'center' },
 });

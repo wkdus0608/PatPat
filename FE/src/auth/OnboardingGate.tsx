@@ -4,7 +4,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollVie
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { errorMessage } from '../api/client';
 import type { OnboardingStep, V2Api } from '../api/v2';
-import { colors } from '../ui/theme';
+import { colors, layout, space } from '../ui/theme';
 import { WorkButton, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
 import type { Account } from './controller';
 import { emptyRow, parseMonths, pastedRows, rosterProblem, type RosterRow } from './rosterRows';
@@ -37,7 +37,7 @@ export function OnboardingGate({ account, api, children }: { account: Account; a
   if (step !== null) return <RosterSetup account={account} api={api} onDone={() => setStep(5)} />;
   return (
     <SetupFrame>
-      <Text style={workStyles.heading}>첫 설정</Text>
+      <Text accessibilityRole="header" style={workStyles.heading}>첫 설정</Text>
       {error ? <>
         <WorkMessage error>{error}</WorkMessage>
         <WorkButton label="다시 시도" onPress={() => setAttempt(value => value + 1)} />
@@ -134,7 +134,7 @@ function RosterSetup({ account, api, onDone }: { account: Account; api: V2Api; o
           onPress={() => { void account.logout(); }} />
       </View>
       <Text style={workStyles.hint}>첫 설정</Text>
-      <Text style={workStyles.heading}>우리 반 아이들</Text>
+      <Text accessibilityRole="header" style={workStyles.heading}>우리 반 아이들</Text>
       <WorkMessage>아이 이름과 개월 수만 적으면 바로 시작할 수 있어요. 개월 수는 아이 나이에 맞는 글을 쓰는 데 써요.
         모르면 비워 두고 나중에 설정에서 넣어도 돼요.</WorkMessage>
       {loadError ? <>
@@ -180,15 +180,15 @@ function RosterSetup({ account, api, onDone }: { account: Account; api: V2Api; o
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
   scroll: { alignItems: 'center', flexGrow: 1 },
-  frame: { maxWidth: 540, width: '100%', paddingHorizontal: 22, gap: 14 },
-  brand: { color: colors.ink, fontSize: 24, fontWeight: '800' },
-  rowHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  frame: { maxWidth: layout.maxWidth, width: '100%', paddingHorizontal: layout.gutter, gap: space.lg },
+  brand: { color: colors.ink, fontSize: 28, fontWeight: '900', letterSpacing: -1.2 },
+  rowHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   nameColumn: { flex: 1 },
   monthsColumn: { width: 88 },
   removeColumn: { width: 36 },
-  remove: { height: 44, alignItems: 'center', justifyContent: 'center' },
-  savedName: { paddingHorizontal: 4 },
+  remove: { height: layout.control, alignItems: 'center', justifyContent: 'center' },
+  savedName: { paddingHorizontal: space.xs },
   // multiline only so a pasted list keeps its line breaks; it still looks like one line
-  nameInput: { height: 44, textAlignVertical: 'center' },
+  nameInput: { height: layout.control, textAlignVertical: 'center' },
 });

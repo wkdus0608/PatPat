@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError, errorMessage } from '../api/client';
 import type { DateRange, Journal, JournalDay, JournalDayEdit, JournalEntry, JournalOutput, V2Api } from '../api/v2';
 import type { Account } from '../auth/controller';
-import { colors } from '../ui/theme';
+import { colors, layout, space } from '../ui/theme';
 import { copyRecord } from '../ui/clipboard';
 import { DatePicker, todayDate } from '../ui/DatePicker';
 import { WorkButton, WorkField, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
@@ -306,15 +306,16 @@ export function JournalWorkspace({ api, account, active, rosterVersion, journalV
 }
 
 const styles = StyleSheet.create({
-  entry: { paddingVertical: 11, borderTopWidth: 1, borderTopColor: colors.line, gap: 10 },
-  observation: { gap: 4 },
+  entry: { paddingVertical: space.md, borderTopWidth: 1, borderTopColor: colors.line, gap: space.sm },
+  observation: { gap: space.xs },
   dayInput: { minHeight: 126 },
-  metadataRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  metadataRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
   dateField: { flex: 1, minWidth: 115 },
   outputPage: { flex: 1, backgroundColor: colors.background },
-  outputFrame: { flex: 1, width: '100%', maxWidth: 540, alignSelf: 'center', paddingHorizontal: 22, gap: 12 },
+  outputFrame: { flex: 1, width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center', paddingHorizontal: layout.gutter,
+    gap: space.md },
   outputScroll: { flex: 1 },
   cardActions: { justifyContent: 'flex-end' },
-  outputActions: { flexDirection: 'row', gap: 8 },
+  outputActions: { flexDirection: 'row', gap: space.sm },
   outputAction: { flex: 1 },
 });

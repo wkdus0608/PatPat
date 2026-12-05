@@ -9,7 +9,7 @@ import type { LibraryPlayer, PlaybackStatus } from '../library/types';
 import { compareRecordings } from '../recording/files';
 import type { SavedRecording } from '../recording/storage';
 import { WorkButton, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
-import { colors } from '../ui/theme';
+import { colors, font, layout, space } from '../ui/theme';
 import { listLocalAudio, openNoticeAudio, removeNoticeAudio } from './noticeAudio';
 import { PlaybackTrack } from './PlaybackTrack';
 
@@ -239,8 +239,8 @@ export function NoticeRecordingList({ list, account, active, selected, used, bus
     {children}
     {deletePrompt && <Modal transparent animationType="fade"
       onRequestClose={() => { if (!deletion.busy) setDeletePrompt(null); }}>
-      <View style={styles.backdrop}>
-        <View accessibilityViewIsModal style={[workStyles.panel, styles.dialog]}>
+      <View style={workStyles.overlay}>
+        <View accessibilityViewIsModal style={workStyles.dialog}>
           <Text accessibilityRole="header" style={workStyles.title}>녹음 {deletePrompt.length}개를 삭제할까요?</Text>
           <WorkMessage>삭제한 녹음은 복구할 수 없어요.</WorkMessage>
           {deletion.error && <WorkMessage error>{deletion.error}</WorkMessage>}
@@ -255,14 +255,12 @@ export function NoticeRecordingList({ list, account, active, selected, used, bus
 }
 
 const styles = StyleSheet.create({
-  listToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
-  recordingRow: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 8, gap: 6 },
-  recordingHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, minHeight: 40 },
-  recordingInfo: { flex: 1, gap: 3 },
+  listToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: layout.control },
+  recordingRow: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: space.sm, gap: 6 },
+  recordingHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, minHeight: 40 },
+  recordingInfo: { flex: 1, gap: space.xs },
   playbackProgress: { flex: 1, minWidth: 90 },
   timeRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  time: { color: colors.muted, fontSize: 11, fontVariant: ['tabular-nums'] },
-  backdrop: { flex: 1, backgroundColor: '#49372C66', justifyContent: 'center', alignItems: 'center', padding: 22 },
-  dialog: { width: '100%', maxWidth: 410, padding: 20 },
-  dialogActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+  time: { color: colors.muted, fontSize: font.small, fontVariant: ['tabular-nums'] },
+  dialogActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: space.sm },
 });

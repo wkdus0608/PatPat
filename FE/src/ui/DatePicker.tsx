@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors } from './theme';
+import { colors, layout, radius, space } from './theme';
 import { parseDateInput } from './dateInput';
 import { WorkButton, WorkField, workStyles } from './WorkFields';
 
@@ -72,12 +72,12 @@ export function DatePicker({ label, value, onChange, min, max, disabled, compact
     {!compact && <Text style={workStyles.label}>{label}</Text>}
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityValue={{ text: value ?? '미선택' }}
       aria-expanded={month !== null} disabled={disabled} onPress={open}
-      style={[styles.trigger, disabled && workStyles.disabled]}>
+      style={[styles.trigger, compact && styles.compactTrigger, disabled && workStyles.disabled]}>
       <Ionicons accessible={false} name="calendar-outline" size={17} color={colors.muted} />
       <Text style={value ? workStyles.body : workStyles.hint}>{value ?? '날짜 선택'}</Text>
     </Pressable>
     {month !== null && <Modal transparent animationType="fade" onRequestClose={() => setMonth(null)}>
-      <View style={styles.overlay}>
+      <View style={workStyles.overlay}>
         <Pressable accessibilityLabel="달력 닫기" style={StyleSheet.absoluteFill} onPress={() => setMonth(null)} />
         <View accessibilityViewIsModal style={styles.calendar}>
           <View style={workStyles.between}>
@@ -124,14 +124,17 @@ export function DatePicker({ label, value, onChange, min, max, disabled, compact
 }
 
 const styles = StyleSheet.create({
-  arrow: { minWidth: 44, minHeight: 44, borderRadius: 11, backgroundColor: colors.white,
+  arrow: { minWidth: layout.control, minHeight: layout.control, borderRadius: radius.md, backgroundColor: colors.white,
     borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
-  trigger: { minHeight: 44, borderWidth: 1, borderColor: colors.line, borderRadius: 11,
-    backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 11, gap: 8 },
-  overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#49372C66', padding: 16 },
-  calendar: { width: '100%', maxWidth: 346, borderRadius: 18, backgroundColor: colors.white, padding: 12, gap: 8 },
+  // 입력 양식 안에서는 다른 입력칸과 같은 모양, 화살표 사이(compact)에서는 화살표와 같은 흰 버튼 모양이다.
+  trigger: { minHeight: layout.control, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md,
+    backgroundColor: colors.background, flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.md,
+    gap: space.sm },
+  compactTrigger: { justifyContent: 'center', backgroundColor: colors.white },
+  calendar: { width: '100%', maxWidth: 360, borderRadius: radius.lg, backgroundColor: colors.white, padding: space.lg,
+    gap: space.sm },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
-  cell: { width: '14.2857%', minHeight: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 8 },
+  cell: { width: '14.2857%', minHeight: 40, justifyContent: 'center', alignItems: 'center', borderRadius: radius.sm },
   selected: { backgroundColor: colors.green },
-  yearRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 7 },
+  yearRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: space.sm },
 });
