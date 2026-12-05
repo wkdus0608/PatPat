@@ -3,8 +3,8 @@
 # 쓰는 법: 아래 branch·target(배포할 커밋, GitHub에 push돼 있어야 함)·previous(현재 서버 /opt/patpat/.backend-release 값)를 바꾼 뒤
 #   az vm run-command invoke -g PATPAT-DEMO-RG -n patpat-demo-india --command-id RunShellScript --scripts @scripts/deploy_be.sh
 # 하는 일: 잠금 → 현재 릴리스 확인 → GitHub에서 clone → DB 백업(/var/backups/patpat) → DB 사본으로 리허설 → app·rules 교체 → 재시작·확인, 실패하면 자동 복구.
-# 리허설의 마이그레이션·API 확인(015_weekly_journal, weekly draft, FRIEND_LABELS)은 배포 내용에 맞게 고친다.
-# 2026-12-02 현재 서버 릴리스는 edd978b(R29~R32)이므로 다음 배포의 previous는 edd978b...다.
+# 리허설의 마이그레이션·API 확인(015~019, 분기 관찰일지 한 단락 표, 아이 개월 수, area-journals·details 경로)은 배포 내용에 맞게 고친다.
+# 2026-12-05 배포: 0b9b133(멘토 피드백 4가지, 지어냄 금지 없앰, 한 단락 분기 관찰일지). 다음 배포의 previous는 0b9b133...다.
 set -euo pipefail
 umask 077
 root=/opt/patpat
@@ -13,15 +13,15 @@ service=patpat.service
 owner=azureuser
 python_exe=$be/.venv/bin/python
 branch=ops/request-trace
-target=edd978bb6913d9378b78eb745894d63b01cb27e7
-previous=7bfa39f3b5e344e522ed5b78ecde16dde680b458
+target=0b9b1333c79073507c00ddc57b502440d5923f6f
+previous=edd978bb6913d9378b78eb745894d63b01cb27e7
 short=${target:0:7}
 
 exec 9>"$root/.backend-deploy.lock"
 flock -n 9
 
 check_api() {
-  curl -fsS --max-time 8 http://127.0.0.1:8000/api/v2/openapi.json | "$python_exe" -c 'import json,sys; p=json.load(sys.stdin)["paths"]; assert "post" in p["/children/{child_id}/journal/weekly/draft"]; assert "post" in p["/sessions/{session_id}/generate"]'
+  curl -fsS --max-time 8 http://127.0.0.1:8000/api/v2/openapi.json | "$python_exe" -c 'import json,sys; p=json.load(sys.stdin)["paths"]; assert "post" in p["/children/{child_id}/journal/weekly/draft"]; assert "post" in p["/sessions/{session_id}/generate"]; assert "post" in p["/children/{child_id}/area-journals/draft"]; assert "patch" in p["/children/{child_id}/details"]'
 }
 
 current=$(cat "$root/.backend-release")
@@ -88,10 +88,16 @@ from app.main import app
 with app.state.database.connect() as connection:
     assert connection.execute("PRAGMA quick_check").fetchone()[0] == "ok"
     assert not connection.execute("PRAGMA foreign_key_check").fetchall()
-    assert connection.execute("SELECT 1 FROM schema_extensions WHERE name='015_weekly_journal'").fetchone()
+    for name in ("015_weekly_journal", "016_child_age_months", "017_session_settled_questions", "018_area_journals",
+                 "019_area_journal_paragraph"):
+        assert connection.execute("SELECT 1 FROM schema_extensions WHERE name=?", (name,)).fetchone(), name
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(area_journals)")}
+    assert "content" in columns and "development" not in columns, columns
+    assert "age_months" in {row[1] for row in connection.execute("PRAGMA table_info(child_profiles)")}
 v2 = next(route.app for route in app.routes if getattr(route, "path", None) == "/api/v2")
 paths = v2.openapi()["paths"]
 assert "post" in paths["/children/{child_id}/journal/weekly/draft"]
+assert "post" in paths["/children/{child_id}/area-journals/draft"] and "patch" in paths["/children/{child_id}/details"]
 from app.ai import observations
 assert observations.FRIEND_LABELS == "friend_labels"
 print("Rehearsal on a copy of the live database completed")
