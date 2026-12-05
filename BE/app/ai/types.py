@@ -13,6 +13,7 @@ class AITask(StrEnum):
     JOURNAL_INDIVIDUAL = "journal_individual"
     WEEKLY_JOURNAL = "weekly_journal"
     JOURNAL_WORD_LAYOUT = "journal_word_layout"
+    AREA_JOURNAL = "area_journal"  # 2026-12-04: one quarterly journal entry for one of the five areas
     AREAS = "areas"
 
 

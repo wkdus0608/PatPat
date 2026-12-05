@@ -21,6 +21,7 @@ class Services:
     journal_store: Any = None
     quicknote_store: Any = None
     recording_drafts: Any = None
+    area_journal: Any = None  # AreaJournalService (2026-12-04 quarterly five-area journal)
 
 
 def get_services(request: Request) -> Services:

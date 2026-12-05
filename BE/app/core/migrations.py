@@ -397,6 +397,31 @@ MIGRATIONS: tuple[tuple[str, str], ...] = (
         ALTER TABLE writing_sessions ADD COLUMN settled_json TEXT;
         """,
     ),
+    (
+        # 2026-12-04 mentor feedback: a quarter needs one journal entry for each of the five areas per child, and each
+        # entry runs development level (from the child's age in months) -> the teacher's support -> the child's
+        # reaction -> the support to come. The memo is kept so the teacher can go back, fix it and write it again.
+        "018_area_journals",
+        """
+        CREATE TABLE area_journals (
+            entry_id TEXT PRIMARY KEY,
+            teacher_id TEXT NOT NULL REFERENCES teachers(teacher_id),
+            child_id TEXT NOT NULL REFERENCES children(child_id),
+            area TEXT NOT NULL CHECK(area IN ('신체운동·건강','의사소통','사회관계','예술경험','자연탐구')),
+            observed_date TEXT NOT NULL,
+            memo TEXT NOT NULL DEFAULT '',
+            development TEXT NOT NULL,
+            support TEXT NOT NULL,
+            reaction TEXT NOT NULL,
+            plan TEXT NOT NULL,
+            age_months INTEGER,
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX area_journals_child_date ON area_journals(teacher_id, child_id, observed_date);
+        """,
+    ),
 )
 
 

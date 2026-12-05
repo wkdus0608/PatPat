@@ -50,7 +50,9 @@ export interface Job {
   job_id: string;
   status: 'queued' | 'running' | 'completed' | 'failed';
   error_code: string | null;
-  result: (Partial<WeeklyJournalDraft> & { content?: string; failed?: { child_id: string; error_code: string }[] }) | null;
+  result: (Partial<WeeklyJournalDraft> & Partial<AreaJournalParts> & {
+    content?: string; failed?: { child_id: string; error_code: string }[]; age_months?: number | null;
+  }) | null;
 }
 
 export interface NoticeSummary {
@@ -187,6 +189,28 @@ export type JournalEdit = Pick<JournalEntry, 'content' | 'place' | 'time_text'>;
 export type JournalObservation = JournalEdit & { areas: Area[] };
 export type JournalCreate = JournalObservation & { observed_date: string };
 
+// 2026-12-04 분기 영역 관찰일지: 분기마다 아이별 5영역, 한 건은 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원.
+export interface AreaJournalParts { development: string; support: string; reaction: string; plan: string }
+export type AreaJournalInput = AreaJournalParts & { area: Area; observed_date: string; memo: string };
+export interface AreaJournalEntry extends AreaJournalInput {
+  entry_id: string;
+  child_id: string;
+  age_months: number | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+export interface AreaJournalChild {
+  child_id: string;
+  name: string;
+  age_months: number | null;
+  filled_areas: Area[];
+  entries: AreaJournalEntry[];
+}
+export interface AreaJournalOverview { date_from: string; date_to: string; areas: Area[]; children: AreaJournalChild[] }
+export type AreaJournalDraftInput = Pick<AreaJournalInput, 'area' | 'observed_date' | 'memo'>;
+const AREA_JOURNAL_TEXT_FIELDS = ['memo', 'development', 'support', 'reaction', 'plan'] as const;
+
 const id = encodeURIComponent;
 const recordingDraftPath = (sessionId: string, runId?: string) =>
   '/sessions/' + id(sessionId) + '/recording-drafts' + (runId ? '/' + id(runId) : '');
@@ -245,6 +269,17 @@ export function createV2Api(baseUrl: string, token: string | null, unauthorized?
       if (typeof text === 'string') result[field] = codec.encode(text, owner);
     }
     return result;
+  }
+  /** 영역 관찰일지의 글 칸(메모와 네 부분)만 가명으로 바꾼다. 영역 이름과 날짜는 그대로 보낸다. */
+  async function protectAreaText<T extends Partial<AreaJournalInput>>(value: T, owner: string): Promise<T> {
+    if (!roster) return value;
+    const [, codec] = await Promise.all([verifyPrivacy(), names()]);
+    const result: Partial<AreaJournalInput> = { ...value };
+    for (const field of AREA_JOURNAL_TEXT_FIELDS) {
+      const text = value[field];
+      if (typeof text === 'string') result[field] = codec.encode(text, owner);
+    }
+    return result as T;
   }
   const privateQuery = roster ? '?protect_text=true' : '';
 
@@ -378,6 +413,25 @@ export function createV2Api(baseUrl: string, token: string | null, unauthorized?
     },
     saveJournalEntry: (entryId: string, edit: Partial<JournalEdit>, expected_version: number) =>
       send<JournalEntry>('/journal-entries/' + id(entryId), 'PATCH', { ...edit, expected_version }),
+    areaJournals: (range: { from: string; to: string }) =>
+      send<AreaJournalOverview>('/area-journals' + journalQuery(range)),
+    draftAreaJournal: async (childId: string, draft: AreaJournalDraftInput) =>
+      send<Job>('/children/' + id(childId) + '/area-journals/draft' + privateQuery, 'POST', await protectAreaText(draft, childId)),
+    createAreaJournal: async (childId: string, entry: AreaJournalInput) =>
+      send<AreaJournalEntry>('/children/' + id(childId) + '/area-journals', 'POST', await protectAreaText(entry, childId)),
+    saveAreaJournal: async (entry: Pick<AreaJournalEntry, 'entry_id' | 'child_id' | 'version'>, edit: Partial<AreaJournalInput>) =>
+      send<AreaJournalEntry>('/area-journals/' + id(entry.entry_id), 'PATCH',
+        { ...(await protectAreaText(edit, entry.child_id)), expected_version: entry.version }),
+    deleteAreaJournal: (entryId: string) => send<void>('/area-journals/' + id(entryId), 'DELETE'),
+    areaJournalText: (childId: string, range: { from: string; to: string }) =>
+      send<string>('/children/' + id(childId) + '/area-journals/export' + journalQuery(range), 'GET', undefined, 'text'),
+    areaJournalWord: async (childId: string, range: { from: string; to: string }) => {
+      const data = await send<ArrayBuffer>('/children/' + id(childId) + '/area-journals/word' + journalQuery(range), 'POST',
+        undefined, 'arrayBuffer', 150000);
+      if (!roster) return data;
+      const { restoreWordNames } = await import('../writing/wordNames');
+      return restoreWordNames(data, names);
+    },
   };
 }
 

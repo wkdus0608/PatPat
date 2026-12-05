@@ -207,7 +207,7 @@ def test_json_schemas_close_every_object():
             for value in node:
                 walk(value)
     for schema in (schemas.REVIEW_SCHEMA, schemas.TEXT_SCHEMA, schemas.CONTENT_SCHEMA,
-                   schemas.AREAS_SCHEMA, schemas.RECORDING_OBSERVATIONS_SCHEMA):
+                   schemas.AREAS_SCHEMA, schemas.RECORDING_OBSERVATIONS_SCHEMA, schemas.AREA_JOURNAL_SCHEMA):
         walk(schema)
 
 
@@ -231,11 +231,14 @@ def test_notice_and_journal_tasks_each_share_one_system_block_with_their_own_rul
         prompts.build_recording_observations(bundle, transcripts={"r1": "다온이가 낙엽을 주웠어요."}, roster=[child]),
         prompts.build_weekly_journal(bundle, child_id=child.child_id, sources=[]),
         prompts.build_journal_word_layout(bundle, layout=[{"text": "관찰내용:"}], instructions="관찰내용만 채워 주세요."),
+        prompts.build_area_journal(bundle, cls=CLS, child=child, area="자연탐구", observed_date="2026-12-04", memo="낙엽 놀이"),
     ]
     assert {request.task for request in requests} == set(AITask)
+    # 2026-12-04: the quarterly area journal is its own group (journal rules under a preface that lets the draft fill in)
     groups = {
         "notice": {AITask.REVIEW, AITask.COMMON, AITask.INDIVIDUAL, AITask.REVISE},
         "journal": {AITask.JOURNAL_COMMON, AITask.JOURNAL_INDIVIDUAL, AITask.WEEKLY_JOURNAL, AITask.JOURNAL_WORD_LAYOUT},
+        "area_journal": {AITask.AREA_JOURNAL},
         "all": {AITask.AREAS, AITask.RECORDING_OBSERVATIONS},
     }
     blocks = {}
@@ -244,13 +247,16 @@ def test_notice_and_journal_tasks_each_share_one_system_block_with_their_own_rul
         assert len(texts) == 1, name  # one byte-identical block per group, so each stays cacheable
         blocks[name] = texts.pop()
         # 2026-12-04: notice calls get their own preface (fill the memo in to fit the child's age); the rest keep the old one
-        assert blocks[name].startswith(prompts.NOTICE_PREFACE if name == "notice" else prompts.SYSTEM_PREFACE)
+        preface = {"notice": prompts.NOTICE_PREFACE, "area_journal": prompts.AREA_JOURNAL_PREFACE}.get(name, prompts.SYSTEM_PREFACE)
+        assert blocks[name].startswith(preface)
     # R22 (user decision): a notice is what happened that day, not the curriculum; journals follow the 5 areas
     assert "common/StandardCurriculum.md" not in blocks["notice"] and "observation/" not in blocks["notice"]
     assert "notice/guide.md" in blocks["notice"] and "common/questioning.md" in blocks["notice"]
     assert "notice/" not in blocks["journal"] and "common/questioning.md" not in blocks["journal"]
     assert "common/StandardCurriculum.md" in blocks["journal"] and "observation/examples.md" in blocks["journal"]
     assert bundle.text in blocks["all"]
+    # the area journal reads exactly the same rule files as the other journal calls
+    assert blocks["area_journal"].removeprefix(prompts.AREA_JOURNAL_PREFACE) == blocks["journal"].removeprefix(prompts.SYSTEM_PREFACE)
 
 
 def test_only_incident_notices_are_told_about_home_requests(bundle):

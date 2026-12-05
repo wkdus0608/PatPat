@@ -10,6 +10,8 @@ from app.core.database import Database
 from app.core.trace import Tracer, resolve_commit
 from app.jobs.router import jobs_router
 from app.jobs.runner import JobRunner
+from app.journal.area import AreaJournalService, AreaJournalStore
+from app.journal.area_router import area_journal_router
 from app.journal.router import journal_router
 from app.journal.service import JournalService
 from app.journal.store import JournalStore
@@ -69,12 +71,13 @@ def install_services(
         settings=settings, database=database, rules=rules, profile=profile, sessions=sessions, ai=gateway,
         jobs=jobs, pipeline=pipeline, notices=notices, notice_service=notice_service, journal=journal,
         journal_store=journal_store, quicknote_store=QuickNoteStore(database), recording_drafts=recording_drafts,
+        area_journal=AreaJournalService(rules=rules, store=AreaJournalStore(database), profile=profile, jobs=jobs, ai=gateway),
     )
 
     v2 = build_v2_app(
         settings,
-        [profile_router, sessions_router, pipeline_router, recording_drafts_router, notices_router, journal_router, quicknotes_router,
-         usage_router, jobs_router],
+        [profile_router, sessions_router, pipeline_router, recording_drafts_router, notices_router, journal_router,
+         area_journal_router, quicknotes_router, usage_router, jobs_router],
     )
     v2.mount("/auth", build_signup_app(database))
     # Dependencies read request.app.state; inside the mounted app that is the sub-app's state,

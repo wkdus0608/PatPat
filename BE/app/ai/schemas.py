@@ -145,6 +145,15 @@ CONTENT_SCHEMA = {
     },
 }
 
+# 2026-12-04 mentor feedback: a quarterly journal entry is one area, written as these four parts in this order
+AREA_JOURNAL_PARTS = ("development", "support", "reaction", "plan")
+AREA_JOURNAL_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": list(AREA_JOURNAL_PARTS),
+    "properties": {part: _STR for part in AREA_JOURNAL_PARTS},
+}
+
 AREAS_SCHEMA = {
     "type": "object",
     "additionalProperties": False,

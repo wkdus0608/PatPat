@@ -92,6 +92,19 @@ def _journal(request: AIRequest) -> dict:
     return {"content": f"{MARK}{request.payload['text'].strip()} 관찰함.", "learning": [], "incident": ""}
 
 
+def _area_journal(request: AIRequest) -> dict:
+    payload = request.payload
+    months = payload.get("age_months")
+    age = f"{months}개월" if months is not None else "개월 수 모름"
+    memo = payload["memo"].strip()
+    return {
+        "development": f"{MARK}{age} {payload['term']}로 {payload['area']} 영역의 모습을 보임.",
+        "support": f"{MARK}교사가 메모의 활동을 함께함.",
+        "reaction": f"{MARK}{memo}",
+        "plan": f"{MARK}앞으로도 {payload['area']} 경험을 이어 가도록 지원할 계획임.",
+    }
+
+
 def _weekly_journal(request: AIRequest) -> dict:
     entries = []
     for source in request.payload["sources"]:
@@ -172,6 +185,7 @@ DEFAULT_HANDLERS: dict[AITask, Callable[[AIRequest], dict]] = {
     AITask.JOURNAL_COMMON: _journal,
     AITask.JOURNAL_INDIVIDUAL: _journal,
     AITask.WEEKLY_JOURNAL: _weekly_journal,
+    AITask.AREA_JOURNAL: _area_journal,
     AITask.JOURNAL_WORD_LAYOUT: _journal_word_layout,
     AITask.AREAS: _areas,
 }

@@ -60,6 +60,20 @@ DEFAULT_FORM_ROWS = (
 )
 
 
+def with_interpretation(values: dict[str, str]) -> dict[str, str]:
+    """관찰내용의 해석 문장(‘~경험을 함’)을 해석및지원계획 칸으로 옮긴다. 그 칸에 이미 있는 지원 계획(2026-12-04 분기 영역
+    관찰일지의 ‘앞으로의 지원’)은 지우지 않고 해석 문장 뒤에 둔다."""
+    observed, interpreted = split_interpretation(values["관찰내용"])
+    plan = " ".join(part for part in (interpreted, (values.get("해석및지원계획") or "").strip()) if part)
+    return {**values, "관찰내용": observed, "해석및지원계획": plan}
+
+
+def without_interpretation_field(values: dict[str, str]) -> dict[str, str]:
+    """해석 칸이 없는 양식이면 지원 계획을 관찰내용 끝에 붙여 잃지 않는다."""
+    plan = (values.get("해석및지원계획") or "").strip()
+    return {**values, "관찰내용": " ".join(part for part in (values["관찰내용"].strip(), plan) if part)} if plan else values
+
+
 def default_form(days: list[dict[str, str]]) -> bytes:
     """양식을 올리지 않아도 관찰일지를 Word로 받을 수 있게, 기본 양식(날짜마다 한 쪽)으로 출력한다. AI를 부르지 않는다."""
     document = Document()
@@ -67,8 +81,7 @@ def default_form(days: list[dict[str, str]]) -> bytes:
         if index:
             document.add_page_break()
         document.add_heading("관찰일지", level=1)
-        observed, interpreted = split_interpretation(values["관찰내용"])
-        values = {**values, "관찰내용": observed, "해석및지원계획": interpreted}
+        values = with_interpretation(values)
         table = document.add_table(rows=len(DEFAULT_FORM_ROWS), cols=2)
         table.style = "Table Grid"
         for row, (label, key) in zip(table.rows, DEFAULT_FORM_ROWS):
@@ -190,8 +203,9 @@ def fill_form(data: bytes, days: list[dict[str, str]], instructions: str, servic
 
     if any("해석및지원계획" in fields for fields in placements.values()):
         # 양식에 해석·지원 칸이 있으면 ‘~경험을 함’ 같은 해석 문장은 그 칸에 따로 넣고 관찰내용에는 관찰한 사실만 남긴다.
-        days = [{**values, "관찰내용": observed, "해석및지원계획": interpreted}
-                for values in days for observed, interpreted in [split_interpretation(values["관찰내용"])]]
+        days = [with_interpretation(values) for values in days]
+    else:
+        days = [without_interpretation_field(values) for values in days]
 
     originals = [deepcopy(element) for element in body]
     for index, values in enumerate(days):

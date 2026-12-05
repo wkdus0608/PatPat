@@ -16,7 +16,7 @@ import { saveWordFile } from './wordFiles';
 
 type Draft = JournalDayEdit & { original: string };
 
-function JournalText({ name, output, download, onClose }: {
+export function JournalText({ name, output, download, onClose }: {
   name: string; output: JournalOutput; download(): Promise<ArrayBuffer>; onClose(): void;
 }) {
   const insets = useSafeAreaInsets();
