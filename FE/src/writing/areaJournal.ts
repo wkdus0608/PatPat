@@ -1,16 +1,11 @@
 // 분기 영역 관찰일지(2026-12-04 멘토 피드백) 화면의 계산. 분기마다 아이별로 표준보육과정 5영역을 한 건씩 채우고,
-// 한 건은 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원 순서다.
-import type { Area, AreaJournalChild, AreaJournalEntry, AreaJournalInput, AreaJournalParts } from '../api/v2';
+// 한 건은 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원이 문장마다 이어지는 한 단락이다(2026-12-05 사용자 결정).
+import type { Area, AreaJournalChild, AreaJournalEntry, AreaJournalInput } from '../api/v2';
 import type { Range } from './journalRange';
 
-export const AREA_JOURNAL_PARTS: readonly { key: keyof AreaJournalParts; label: string; placeholder: string }[] = [
-  { key: 'development', label: '1. 발달 수준', placeholder: '아이 개월 수에 맞춰 이 영역에서 보이는 발달 수준' },
-  { key: 'support', label: '2. 교사의 지원', placeholder: '마련한 놀잇감·환경, 건넨 말, 함께한 활동' },
-  { key: 'reaction', label: '3. 아이의 반응', placeholder: '지원에 대한 아이의 행동·말·표정' },
-  { key: 'plan', label: '4. 앞으로의 지원', placeholder: '반응에 이어 앞으로 해 줄 지원' },
-];
+export const AREA_JOURNAL_FLOW = '발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원';
 
-const FORM_KEYS = ['area', 'observed_date', 'memo', 'development', 'support', 'reaction', 'plan'] as const;
+const FORM_KEYS = ['area', 'observed_date', 'memo', 'content'] as const;
 
 /** 관찰일 기본값: 오늘이 보고 있는 기간 안이면 오늘, 지난 기간이면 그 마지막 날, 다음 기간이면 그 첫날. */
 export function defaultObservedDate(today: string, range: Range): string {
@@ -20,17 +15,17 @@ export function defaultObservedDate(today: string, range: Range): string {
 }
 
 export function emptyForm(area: Area, observedDate: string): AreaJournalInput {
-  return { area, observed_date: observedDate, memo: '', development: '', support: '', reaction: '', plan: '' };
+  return { area, observed_date: observedDate, memo: '', content: '' };
 }
 
 export function formOf(entry: AreaJournalEntry): AreaJournalInput {
-  const { area, observed_date, memo, development, support, reaction, plan } = entry;
-  return { area, observed_date, memo, development, support, reaction, plan };
+  const { area, observed_date, memo, content } = entry;
+  return { area, observed_date, memo, content };
 }
 
-/** 비어 있는 부분의 이름(번호 없이). 네 부분이 모두 있어야 저장한다. */
-export function missingParts(form: AreaJournalParts): string[] {
-  return AREA_JOURNAL_PARTS.filter(part => !form[part.key].trim()).map(part => part.label.replace(/^\d+\.\s*/, ''));
+/** 단락이 비어 있으면 저장하지 않는다. */
+export function hasContent(form: Pick<AreaJournalInput, 'content'>): boolean {
+  return !!form.content.trim();
 }
 
 /** 수정할 때 보낼, 처음 연 뒤 바뀐 칸만. */

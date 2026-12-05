@@ -1,9 +1,11 @@
 // 분기 영역 관찰일지(2026-12-04 멘토 피드백, 사용자 결정: 분기는 달력 기준이고 화면에서 바꿀 수 있음). 가상 이름만 쓴다.
+// 2026-12-05 사용자 결정: 한 건은 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원이 이어지는 한 단락(content)이다.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createV2Api, type AreaJournalChild, type AreaJournalEntry } from '../src/api/v2';
 import {
-  ageHint, ageLabel, changedFields, defaultObservedDate, emptyForm, formOf, isDirty, latestEntry, missingParts, progressText,
+  AREA_JOURNAL_FLOW, ageHint, ageLabel, changedFields, defaultObservedDate, emptyForm, formOf, hasContent, isDirty, latestEntry,
+  progressText,
 } from '../src/writing/areaJournal';
 import { quarterLabel, quarterRange, shiftQuarter } from '../src/writing/journalRange';
 
@@ -11,12 +13,13 @@ const first = '2f4c6a01-5431-46cb-9ada-a81a2dc151c1';
 const second = '2f4c6a02-5431-46cb-9ada-a81a2dc151c1';
 const roster = [{ child_id: first, name: '가상하린' }, { child_id: second, name: '가상지우' }];
 const token = (id: string) => `⟦C:${id}⟧`;
+const PARAGRAPH = '두 손으로 공을 굴려 보는 시기임. 이에 교사는 말랑한 공을 마련함. 그러자 공을 굴려 핀을 쓰러뜨림. '
+  + '이러한 모습을 바탕으로 거리를 늘려 보도록 지원할 계획임.';
 
 function entry(change: Partial<AreaJournalEntry> = {}): AreaJournalEntry {
   return {
     entry_id: 'E1', child_id: first, area: '신체운동·건강', observed_date: '2026-12-04', memo: '볼링 놀이',
-    development: '두 손으로 공을 굴려 보는 시기임.', support: '말랑한 공을 마련함.', reaction: '공을 굴려 핀을 쓰러뜨림.',
-    plan: '거리를 늘려 보도록 지원할 계획임.', age_months: 26, version: 1, created_at: '', updated_at: '', ...change,
+    content: PARAGRAPH, age_months: 26, version: 1, created_at: '', updated_at: '', ...change,
   };
 }
 
@@ -43,14 +46,18 @@ test('the observation date starts at today, clamped into the period being viewed
   assert.equal(defaultObservedDate('2026-09-01', quarter), '2026-10-01');
 });
 
-// --- 네 부분 ---------------------------------------------------------------------------------------------------------
-test('an entry is saved only with all four parts, and an edit sends only what changed', () => {
-  assert.deepEqual(missingParts(emptyForm('의사소통', '2026-12-04')), ['발달 수준', '교사의 지원', '아이의 반응', '앞으로의 지원']);
-  assert.deepEqual(missingParts({ ...formOf(entry()), plan: '  ' }), ['앞으로의 지원']);
-  assert.deepEqual(missingParts(formOf(entry())), []);
+// --- 한 단락 ---------------------------------------------------------------------------------------------------------
+test('an entry is one paragraph, saved only when it is written, and an edit sends only what changed', () => {
+  assert.deepEqual(emptyForm('의사소통', '2026-12-04'), { area: '의사소통', observed_date: '2026-12-04', memo: '', content: '' });
+  assert.deepEqual(formOf(entry()), { area: '신체운동·건강', observed_date: '2026-12-04', memo: '볼링 놀이', content: PARAGRAPH });
+  assert.equal(hasContent(emptyForm('의사소통', '2026-12-04')), false);
+  assert.equal(hasContent({ content: '  \n ' }), false);
+  assert.equal(hasContent(formOf(entry())), true);
+  assert.equal(AREA_JOURNAL_FLOW, '발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원');
   const saved = entry();
-  const form = { ...formOf(saved), plan: '공의 크기를 바꾸어 보도록 지원할 계획임.', memo: '볼링 놀이, 좋아함' };
-  assert.deepEqual(changedFields(saved, form), { memo: '볼링 놀이, 좋아함', plan: '공의 크기를 바꾸어 보도록 지원할 계획임.' });
+  const changed = PARAGRAPH.replace('거리를 늘려', '공의 크기를 바꾸어');
+  const form = { ...formOf(saved), content: changed, memo: '볼링 놀이, 좋아함' };
+  assert.deepEqual(changedFields(saved, form), { memo: '볼링 놀이, 좋아함', content: changed });
   assert.equal(isDirty(formOf(saved), formOf(saved)), false);
   assert.equal(isDirty(formOf(saved), form), true);
 });
@@ -76,8 +83,8 @@ test('area journal text is sent with name tokens and comes back with names resto
     sent.push({ url, method: String(options.method ?? 'GET'), body: String(options.body ?? '') });
     if (url.endsWith('/text-privacy')) return Response.json({ supported: true });
     if (url.includes('/draft')) return Response.json({ job_id: 'J1', status: 'completed', error_code: null,
-      result: { development: '', support: '', reaction: token(first) + '이 공을 굴림.', plan: '', age_months: 26 } });
-    return Response.json(entry({ reaction: token(first) + '이 공을 굴림.' }));
+      result: { content: token(first) + '이 공을 굴림.', age_months: 26 } });
+    return Response.json(entry({ content: token(first) + '이 공을 굴림.' }));
   });
   const api = createV2Api('https://patpat.example', 'fake', undefined, async () => roster);
   const job = await api.draftAreaJournal(first, { area: '사회관계', observed_date: '2026-12-04', memo: '가상하린이 가상지우와 공놀이' });
@@ -85,17 +92,17 @@ test('area journal text is sent with name tokens and comes back with names resto
   assert.deepEqual(JSON.parse(sent[1].body), {
     area: '사회관계', observed_date: '2026-12-04', memo: `${token(first)}이 ${token(second)}와 공놀이`,
   });
-  assert.equal(job.result?.reaction, '가상하린이 공을 굴림.');
+  assert.equal(job.result?.content, '가상하린이 공을 굴림.');
 
-  const created = await api.createAreaJournal(first, { ...formOf(entry()), reaction: '가상하린이 공을 굴림.' });
+  const created = await api.createAreaJournal(first, { ...formOf(entry()), content: '가상하린이 공을 굴림.' });
   assert.match(sent[2].url, new RegExp(first + '/area-journals$'));
-  assert.equal(JSON.parse(sent[2].body).reaction, token(first) + '이 공을 굴림.');
-  assert.equal(created.reaction, '가상하린이 공을 굴림.');
+  assert.equal(JSON.parse(sent[2].body).content, token(first) + '이 공을 굴림.');
+  assert.equal(created.content, '가상하린이 공을 굴림.');
 
-  await api.saveAreaJournal(entry({ version: 3 }), { plan: '가상하린과 거리를 늘려 볼 계획임.' });
+  await api.saveAreaJournal(entry({ version: 3 }), { content: '가상하린과 거리를 늘려 볼 계획임.' });
   assert.equal(sent[3].method, 'PATCH');
   assert.match(sent[3].url, /\/area-journals\/E1$/);
-  assert.deepEqual(JSON.parse(sent[3].body), { plan: token(first) + '과 거리를 늘려 볼 계획임.', expected_version: 3 });
+  assert.deepEqual(JSON.parse(sent[3].body), { content: token(first) + '과 거리를 늘려 볼 계획임.', expected_version: 3 });
   for (const request of sent) assert.doesNotMatch(request.body, /가상하린|가상지우/);
 });
 

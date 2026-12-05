@@ -61,30 +61,25 @@ DEFAULT_FORM_ROWS = (
 
 
 def with_interpretation(values: dict[str, str]) -> dict[str, str]:
-    """관찰내용의 해석 문장(‘~경험을 함’)을 해석및지원계획 칸으로 옮긴다. 그 칸에 이미 있는 지원 계획(2026-12-04 분기 영역
-    관찰일지의 ‘앞으로의 지원’)은 지우지 않고 해석 문장 뒤에 둔다."""
+    """관찰내용의 해석 문장(‘~경험을 함’)을 해석및지원계획 칸으로 옮긴다."""
     observed, interpreted = split_interpretation(values["관찰내용"])
-    plan = " ".join(part for part in (interpreted, (values.get("해석및지원계획") or "").strip()) if part)
-    return {**values, "관찰내용": observed, "해석및지원계획": plan}
+    return {**values, "관찰내용": observed, "해석및지원계획": interpreted}
 
 
-def without_interpretation_field(values: dict[str, str]) -> dict[str, str]:
-    """해석 칸이 없는 양식이면 지원 계획을 관찰내용 끝에 붙여 잃지 않는다."""
-    plan = (values.get("해석및지원계획") or "").strip()
-    return {**values, "관찰내용": " ".join(part for part in (values["관찰내용"].strip(), plan) if part)} if plan else values
-
-
-def default_form(days: list[dict[str, str]]) -> bytes:
-    """양식을 올리지 않아도 관찰일지를 Word로 받을 수 있게, 기본 양식(날짜마다 한 쪽)으로 출력한다. AI를 부르지 않는다."""
+def default_form(days: list[dict[str, str]], *, whole_paragraph: bool = False) -> bytes:
+    """양식을 올리지 않아도 관찰일지를 Word로 받을 수 있게, 기본 양식(날짜마다 한 쪽)으로 출력한다. AI를 부르지 않는다.
+    whole_paragraph(2026-12-05 분기 영역 관찰일지): 문장이 모두 이어진 한 단락이라 관찰내용 칸에 통째로 넣고 해석 칸은 두지 않는다."""
+    rows = tuple(row for row in DEFAULT_FORM_ROWS if not whole_paragraph or row[1] != "해석및지원계획")
     document = Document()
     for index, values in enumerate(days):
         if index:
             document.add_page_break()
         document.add_heading("관찰일지", level=1)
-        values = with_interpretation(values)
-        table = document.add_table(rows=len(DEFAULT_FORM_ROWS), cols=2)
+        if not whole_paragraph:
+            values = with_interpretation(values)
+        table = document.add_table(rows=len(rows), cols=2)
         table.style = "Table Grid"
-        for row, (label, key) in zip(table.rows, DEFAULT_FORM_ROWS):
+        for row, (label, key) in zip(table.rows, rows):
             row.cells[0].text = label
             row.cells[1].text = INVALID_XML_CHARS.sub("", values[key])
     buffer = BytesIO()
@@ -171,7 +166,8 @@ def validate_form(data: bytes) -> None:
         raise _invalid_template()
 
 
-def fill_form(data: bytes, days: list[dict[str, str]], instructions: str, services, teacher_id: str) -> bytes:
+def fill_form(data: bytes, days: list[dict[str, str]], instructions: str, services, teacher_id: str, *,
+              whole_paragraph: bool = False) -> bytes:
     document = open_form(data)
     body = _body_elements(document)
     layout, slots = _layout(document, body)
@@ -201,11 +197,10 @@ def fill_form(data: bytes, days: list[dict[str, str]], instructions: str, servic
             raise bad_layout()
         placements[key] = list(dict.fromkeys(fields))
 
-    if any("해석및지원계획" in fields for fields in placements.values()):
+    if not whole_paragraph and any("해석및지원계획" in fields for fields in placements.values()):
         # 양식에 해석·지원 칸이 있으면 ‘~경험을 함’ 같은 해석 문장은 그 칸에 따로 넣고 관찰내용에는 관찰한 사실만 남긴다.
+        # 분기 영역 관찰일지(whole_paragraph)는 이어진 한 단락이라 나누지 않는다.
         days = [with_interpretation(values) for values in days]
-    else:
-        days = [without_interpretation_field(values) for values in days]
 
     originals = [deepcopy(element) for element in body]
     for index, values in enumerate(days):

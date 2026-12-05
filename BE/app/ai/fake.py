@@ -97,12 +97,10 @@ def _area_journal(request: AIRequest) -> dict:
     months = payload.get("age_months")
     age = f"{months}개월" if months is not None else "개월 수 모름"
     memo = payload["memo"].strip()
-    return {
-        "development": f"{MARK}{age} {payload['term']}로 {payload['area']} 영역의 모습을 보임.",
-        "support": f"{MARK}교사가 메모의 활동을 함께함.",
-        "reaction": f"{MARK}{memo}",
-        "plan": f"{MARK}앞으로도 {payload['area']} 경험을 이어 가도록 지원할 계획임.",
-    }
+    return {"content": (
+        f"{MARK}{age} {payload['term']}로 {payload['area']} 영역의 모습을 보이는 시기임. 이에 교사가 메모의 활동을 함께함. "
+        f"{memo} 이러한 모습을 바탕으로 앞으로도 {payload['area']} 경험을 이어 가도록 지원할 계획임."
+    )}
 
 
 def _weekly_journal(request: AIRequest) -> dict:

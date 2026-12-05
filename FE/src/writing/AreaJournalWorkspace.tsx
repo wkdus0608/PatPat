@@ -1,5 +1,6 @@
 // 분기 영역 관찰일지(2026-12-04 멘토 피드백): 분기마다 아이별로 표준보육과정 5영역을 한 건씩 채운다.
-// 한 건은 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원. 메모로 초안을 만들고, 메모를 고쳐 다시 만들 수 있다.
+// 한 건은 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원이 이어지는 한 단락이다(2026-12-05: 네 칸으로 나누지 않는다).
+// 메모로 초안을 만들고, 메모를 고쳐 다시 만들 수 있다.
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError, errorMessage } from '../api/client';
@@ -11,8 +12,8 @@ import { DatePicker, todayDate } from '../ui/DatePicker';
 import { colors } from '../ui/theme';
 import { WorkButton, WorkChoice, WorkField, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
 import {
-  AREA_JOURNAL_PARTS, ageHint, ageLabel, changedFields, defaultObservedDate, emptyForm, formOf, isDirty, latestEntry,
-  missingParts, progressText,
+  AREA_JOURNAL_FLOW, ageHint, ageLabel, changedFields, defaultObservedDate, emptyForm, formOf, hasContent, isDirty, latestEntry,
+  progressText,
 } from './areaJournal';
 import { quarterLabel, quarterRange, shiftQuarter, type Range } from './journalRange';
 import { JournalText } from './JournalWorkspace';
@@ -39,7 +40,7 @@ function AreaJournalEditor({ api, child, entry, area, range, onSaved, onDeleted,
   const drafting = useWorkAction();
   const saving = useWorkAction();
   const busy = drafting.busy || saving.busy;
-  const hasParts = AREA_JOURNAL_PARTS.some(part => form[part.key].trim());
+  const written = hasContent(form);
   const update = (change: Partial<AreaJournalInput>) => {
     setConfirm(null);
     setForm(current => ({ ...current, ...change }));
@@ -50,16 +51,13 @@ function AreaJournalEditor({ api, child, entry, area, range, onSaved, onDeleted,
       area: form.area, observed_date: form.observed_date, memo: form.memo,
     }));
     const result = job.result ?? {};
-    update({
-      development: result.development ?? '', support: result.support ?? '', reaction: result.reaction ?? '', plan: result.plan ?? '',
-    });
+    update({ content: result.content ?? '' });
     setDraftAge(result.age_months ?? null);
   }
 
   async function save() {
-    const missing = missingParts(form);
-    if (missing.length) {
-      saving.setError('비어 있는 칸을 채워 주세요: ' + missing.join(', '));
+    if (!hasContent(form)) {
+      saving.setError('관찰일지 내용을 채워 주세요. 초안을 만들거나 직접 써도 돼요.');
       return;
     }
     try {
@@ -103,17 +101,17 @@ function AreaJournalEditor({ api, child, entry, area, range, onSaved, onDeleted,
         onChangeText={memo => update({ memo })} />
       <WorkMessage>{ageHint(child.age_months)}</WorkMessage>
       <View style={workStyles.row}>
-        <WorkButton label={hasParts ? '메모로 다시 만들기' : '초안 만들기'} busy={drafting.busy}
+        <WorkButton label={written ? '메모로 다시 만들기' : '초안 만들기'} busy={drafting.busy}
           disabled={!form.memo.trim() || saving.busy} onPress={() => { void drafting.run(draft); }} />
       </View>
       {drafting.busy && <WorkMessage>초안을 만들고 있어요. 10~20초쯤 걸려요.</WorkMessage>}
-      {hasParts && !drafting.busy && <WorkMessage>메모를 고친 뒤 다시 만들면 아래 네 칸이 새 초안으로 바뀌어요.</WorkMessage>}
+      {written && !drafting.busy && <WorkMessage>메모를 고친 뒤 다시 만들면 아래 관찰일지가 새 초안으로 바뀌어요.</WorkMessage>}
       {draftAge !== undefined && !drafting.busy &&
         <WorkMessage>{draftAge == null ? '개월 수 없이 만든 초안이에요.' : draftAge + '개월 기준으로 만든 초안이에요.'} 고친 뒤 저장해 주세요.</WorkMessage>}
       {drafting.error && <WorkMessage error>{drafting.error}</WorkMessage>}
-      {AREA_JOURNAL_PARTS.map(part => <WorkField key={part.key} label={part.label} value={form[part.key]} multiline
-        maxLength={3000} editable={!busy} placeholder={part.placeholder} style={styles.part}
-        onChangeText={value => update({ [part.key]: value } as Partial<AreaJournalInput>)} />)}
+      <WorkField label="관찰일지" value={form.content} multiline maxLength={6000} editable={!busy}
+        placeholder={AREA_JOURNAL_FLOW + '이 이어지는 한 단락'} style={styles.paragraph}
+        onChangeText={content => update({ content })} />
       {confirm === 'delete' && <WorkMessage error>삭제하면 되돌릴 수 없어요. 한 번 더 누르면 삭제돼요.</WorkMessage>}
       {confirm === 'close' && <WorkMessage error>저장하지 않은 내용이 있어요. 한 번 더 누르면 저장하지 않고 닫혀요.</WorkMessage>}
       {saving.error && <WorkMessage error>{saving.error}</WorkMessage>}
@@ -190,7 +188,7 @@ export function AreaJournalWorkspace({ api, active, rosterVersion }: { api: V2Ap
 
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={workStyles.content}>
-      <WorkMessage>분기마다 아이별로 5영역을 한 건씩 채워요. 한 건은 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원 순서예요.</WorkMessage>
+      <WorkMessage>분기마다 아이별로 5영역을 한 건씩 채워요. 한 건은 {AREA_JOURNAL_FLOW}이 이어지는 한 단락이에요.</WorkMessage>
       <View style={workStyles.between}>
         <WorkButton label="이전 분기" icon="chevron-back" secondary disabled={!!editing}
           onPress={() => changeRange(shiftQuarter(range.from, -1))} />
@@ -241,6 +239,6 @@ export function AreaJournalWorkspace({ api, active, rosterVersion }: { api: V2Ap
 const styles = StyleSheet.create({
   dates: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   dateField: { flex: 1, minWidth: 115 },
-  part: { minHeight: 96 },
+  paragraph: { minHeight: 220 },
   actions: { justifyContent: 'flex-end' },
 });

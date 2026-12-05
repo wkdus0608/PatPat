@@ -1,12 +1,13 @@
 """분기 영역 관찰일지(2026-12-04 멘토 피드백).
 
 어린이집은 분기(3개월)마다 아이마다 표준보육과정 5영역을 한 건씩 채운다(아이 6명이면 분기에 30건). 한 건은 발달 수준
-(아이 개월 수로 추정) → 교사의 지원 → 아이의 반응 → 앞으로의 지원 순서다. 교사가 메모를 적으면 AI가 네 부분 초안을 쓰고,
-교사가 고쳐 저장한다. 분기는 달력 기준(1~3월, 4~6월, 7~9월, 10~12월)이 기본이고 화면에서 기간을 바꿀 수 있다.
+(아이 개월 수로 추정) → 교사의 지원 → 아이의 반응 → 앞으로의 지원이 문장마다 이어지는 한 단락이다(2026-12-05 사용자:
+네 칸으로 나누지 않는다). 교사가 메모를 적으면 AI가 단락 초안을 쓰고, 교사가 고쳐 저장한다. 분기는 달력 기준(1~3월, 4~6월,
+7~9월, 10~12월)이 기본이고 화면에서 기간을 바꿀 수 있다.
 """
 from datetime import date, timedelta
 
-from app.ai import observations, prompts, schemas
+from app.ai import observations, prompts
 from app.ai.anthropic_client import NotConfiguredAIClient
 from app.ai.privacy import mask_names
 from app.ai.prompts import ChildCtx, ClassCtx
@@ -16,9 +17,7 @@ from app.core.timeutil import age_months_on, new_id, now_iso, today_kst
 from app.journal import output, word
 from app.rules.loader import AREAS, age_band_from_label
 
-PARTS: tuple[str, ...] = schemas.AREA_JOURNAL_PARTS
-PART_LABELS = {"development": "발달 수준", "support": "교사의 지원", "reaction": "아이의 반응", "plan": "앞으로의 지원"}
-EDITABLE = ("area", "observed_date", "memo", *PARTS)
+EDITABLE = ("area", "observed_date", "memo", "content")
 
 
 def quarter_range(day: date) -> tuple[date, date]:
@@ -42,10 +41,9 @@ def _not_found() -> ApiError:
     return ApiError(status_code=404, code="NOT_FOUND", message="관찰일지를 찾을 수 없어요.")
 
 
-def _check_parts(values: dict) -> None:
-    if any(not str(values.get(part) or "").strip() for part in PARTS):
-        raise ApiError(status_code=422, code="EMPTY_TEXT",
-                       message="발달 수준, 교사의 지원, 아이의 반응, 앞으로의 지원을 모두 채워 주세요.")
+def _check_content(values: dict) -> None:
+    if not str(values.get("content") or "").strip():
+        raise ApiError(status_code=422, code="EMPTY_TEXT", message="관찰일지 내용을 채워 주세요.")
 
 
 class AreaJournalStore:
@@ -73,10 +71,10 @@ class AreaJournalStore:
         entry_id, stamp = new_id(), now_iso()
         with self.database.connect() as connection:
             connection.execute(
-                "INSERT INTO area_journals(entry_id, teacher_id, child_id, area, observed_date, memo, development, support, "
-                "reaction, plan, age_months, version, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?)",
+                "INSERT INTO area_journals(entry_id, teacher_id, child_id, area, observed_date, memo, content, age_months, "
+                "version, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,1,?,?)",
                 (entry_id, teacher_id, child_id, values["area"], values["observed_date"], values.get("memo") or "",
-                 *(values[part].strip() for part in PARTS), age_months, stamp, stamp),
+                 values["content"].strip(), age_months, stamp, stamp),
             )
         return self.get(teacher_id, entry_id)
 
@@ -156,24 +154,24 @@ class AreaJournalService:
 
         def write() -> dict:
             result = self.ai.call(request, teacher_id=teacher_id, protect_text=protect_text, visible_child=child_id)
-            parts = {part: mask_names(str(result.data.get(part) or "").strip(), other_names, replacement="또래") for part in PARTS}
-            if not all(parts.values()):
-                raise AIBadOutput("관찰일지 네 부분 가운데 비어 있는 부분이 있어요. 다시 만들어 주세요.")
-            return {**parts, "age_months": months}
+            content = mask_names(str(result.data.get("content") or "").strip(), other_names, replacement="또래")
+            if not content:
+                raise AIBadOutput("관찰일지 초안이 비어 있어요. 다시 만들어 주세요.")
+            return {"content": content, "age_months": months}
 
         return self.jobs.start(teacher_id, "area_journal_draft", child_id, write)
 
     # --- saving ----------------------------------------------------------------------------------------------------------
     def create(self, teacher_id: str, child_id: str, values: dict) -> dict:
         self.child(teacher_id, child_id)
-        _check_parts(values)
+        _check_content(values)
         return self.store.create(teacher_id, child_id, values, self.profile.age_months(child_id, values["observed_date"]))
 
     def update(self, teacher_id: str, entry_id: str, changes: dict, expected_version: int) -> dict:
         current = self.store.get(teacher_id, entry_id)
         if current is None:
             raise _not_found()
-        _check_parts({**current, **changes})
+        _check_content({**current, **changes})
         months = self.profile.age_months(current["child_id"], changes["observed_date"]) if "observed_date" in changes else None
         return self.store.update(teacher_id, entry_id, changes, expected_version, months)
 
@@ -206,7 +204,7 @@ class AreaJournalService:
         return sorted(entries, key=lambda entry: (AREAS.index(entry["area"]), entry["observed_date"], entry["created_at"]))
 
     def text(self, teacher_id: str, child_id: str, date_from: date, date_to: date) -> str:
-        """Paste-ready text in the daycare form's order: 관찰내용 (development, support, reaction), then the plan."""
+        """Paste-ready text: each entry's paragraph whole, as 관찰내용 (it is not split into parts)."""
         child = self.child(teacher_id, child_id, active=False)
         entries = self._ordered(teacher_id, child_id, date_from, date_to)
         if not entries:
@@ -216,8 +214,7 @@ class AreaJournalService:
         for entry in entries:
             lines.extend((
                 "", f"[{entry['area']}] {entry['observed_date']}",
-                "관찰내용: " + observed_text(entry),
-                "교사의 해석 및 지원 계획: " + entry["plan"],
+                "관찰내용: " + entry["content"],
             ))
         return "\n".join(lines) + "\n"
 
@@ -234,16 +231,11 @@ class AreaJournalService:
             "이름": child["name"], "성별": child["gender"] or "", "생년월일": child["birth_date"] or "",
             "반": room["name"] if room else "", "관찰기간": f"{date_from.isoformat()} ~ {date_to.isoformat()}",
             "관찰일": entry["observed_date"], "관찰장소": "", "관찰시간": "", "관찰영역": entry["area"],
-            "관찰내용": observed_text(entry), "해석및지원계획": entry["plan"],
+            "관찰내용": entry["content"], "해석및지원계획": "",
             "작성교사": teacher["display_name"] if teacher else "",
         } for entry in entries]
         form = output.template(services.database, teacher_id, include_document=True)
         if form is None:
-            return word.default_form(days)
+            return word.default_form(days, whole_paragraph=True)
         rules = services.profile.get_document(teacher_id, "record_format")[0] or ""
-        return word.fill_form(form["document"], days, rules, services, teacher_id)
-
-
-def observed_text(entry: dict) -> str:
-    """관찰내용 in the order the mentor asked for: development level, the teacher's support, the child's reaction."""
-    return " ".join(entry[part].strip() for part in ("development", "support", "reaction") if entry[part].strip())
+        return word.fill_form(form["document"], days, rules, services, teacher_id, whole_paragraph=True)

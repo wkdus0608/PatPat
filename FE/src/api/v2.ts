@@ -50,7 +50,7 @@ export interface Job {
   job_id: string;
   status: 'queued' | 'running' | 'completed' | 'failed';
   error_code: string | null;
-  result: (Partial<WeeklyJournalDraft> & Partial<AreaJournalParts> & {
+  result: (Partial<WeeklyJournalDraft> & {
     content?: string; failed?: { child_id: string; error_code: string }[]; age_months?: number | null;
   }) | null;
 }
@@ -190,8 +190,8 @@ export type JournalObservation = JournalEdit & { areas: Area[] };
 export type JournalCreate = JournalObservation & { observed_date: string };
 
 // 2026-12-04 분기 영역 관찰일지: 분기마다 아이별 5영역, 한 건은 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원.
-export interface AreaJournalParts { development: string; support: string; reaction: string; plan: string }
-export type AreaJournalInput = AreaJournalParts & { area: Area; observed_date: string; memo: string };
+// 2026-12-05: 한 건은 문장이 모두 이어지는 한 단락(content)이고 네 칸으로 나누지 않는다.
+export interface AreaJournalInput { area: Area; observed_date: string; memo: string; content: string }
 export interface AreaJournalEntry extends AreaJournalInput {
   entry_id: string;
   child_id: string;
@@ -209,7 +209,7 @@ export interface AreaJournalChild {
 }
 export interface AreaJournalOverview { date_from: string; date_to: string; areas: Area[]; children: AreaJournalChild[] }
 export type AreaJournalDraftInput = Pick<AreaJournalInput, 'area' | 'observed_date' | 'memo'>;
-const AREA_JOURNAL_TEXT_FIELDS = ['memo', 'development', 'support', 'reaction', 'plan'] as const;
+const AREA_JOURNAL_TEXT_FIELDS = ['memo', 'content'] as const;
 
 const id = encodeURIComponent;
 const recordingDraftPath = (sessionId: string, runId?: string) =>
@@ -270,7 +270,7 @@ export function createV2Api(baseUrl: string, token: string | null, unauthorized?
     }
     return result;
   }
-  /** 영역 관찰일지의 글 칸(메모와 네 부분)만 가명으로 바꾼다. 영역 이름과 날짜는 그대로 보낸다. */
+  /** 영역 관찰일지의 글 칸(메모와 단락)만 가명으로 바꾼다. 영역 이름과 날짜는 그대로 보낸다. */
   async function protectAreaText<T extends Partial<AreaJournalInput>>(value: T, owner: string): Promise<T> {
     if (!roster) return value;
     const [, codec] = await Promise.all([verifyPrivacy(), names()]);

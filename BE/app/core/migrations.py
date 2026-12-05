@@ -422,6 +422,36 @@ MIGRATIONS: tuple[tuple[str, str], ...] = (
         CREATE INDEX area_journals_child_date ON area_journals(teacher_id, child_id, observed_date);
         """,
     ),
+    (
+        # 2026-12-05 user: an area journal entry is one connected paragraph, not four parts. Entries already written keep
+        # their four parts joined in order.
+        "019_area_journal_paragraph",
+        """
+        CREATE TABLE area_journals_paragraph (
+            entry_id TEXT PRIMARY KEY,
+            teacher_id TEXT NOT NULL REFERENCES teachers(teacher_id),
+            child_id TEXT NOT NULL REFERENCES children(child_id),
+            area TEXT NOT NULL CHECK(area IN ('신체운동·건강','의사소통','사회관계','예술경험','자연탐구')),
+            observed_date TEXT NOT NULL,
+            memo TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL,
+            age_months INTEGER,
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        INSERT INTO area_journals_paragraph(
+            entry_id, teacher_id, child_id, area, observed_date, memo, content, age_months, version, created_at, updated_at
+        )
+        SELECT entry_id, teacher_id, child_id, area, observed_date, memo,
+               trim(trim(development) || ' ' || trim(support) || ' ' || trim(reaction) || ' ' || trim(plan)),
+               age_months, version, created_at, updated_at
+        FROM area_journals;
+        DROP TABLE area_journals;
+        ALTER TABLE area_journals_paragraph RENAME TO area_journals;
+        CREATE INDEX area_journals_child_date ON area_journals(teacher_id, child_id, observed_date);
+        """,
+    ),
 )
 
 

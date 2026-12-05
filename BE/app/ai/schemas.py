@@ -145,13 +145,13 @@ CONTENT_SCHEMA = {
     },
 }
 
-# 2026-12-04 mentor feedback: a quarterly journal entry is one area, written as these four parts in this order
-AREA_JOURNAL_PARTS = ("development", "support", "reaction", "plan")
+# 2026-12-04 mentor feedback: a quarterly journal entry is one area. 2026-12-05 user: it is one paragraph whose sentences
+# all follow on from each other (development level -> support -> reaction -> support to come), not four separate parts.
 AREA_JOURNAL_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": list(AREA_JOURNAL_PARTS),
-    "properties": {part: _STR for part in AREA_JOURNAL_PARTS},
+    "required": ["content"],
+    "properties": {"content": _STR},
 }
 
 AREAS_SCHEMA = {

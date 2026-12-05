@@ -1,4 +1,5 @@
-"""/api/v2 routes of the quarterly area journal (2026-12-04): five curriculum areas per child per quarter, four parts each."""
+"""/api/v2 routes of the quarterly area journal (2026-12-04): five curriculum areas per child per quarter, each entry one
+connected paragraph (2026-12-05: development level -> support -> reaction -> support to come, not four separate parts)."""
 from datetime import date
 from typing import Annotated
 
@@ -44,14 +45,11 @@ class AreaJournalCreate(BaseModel):
     area: AreaName
     observed_date: date
     memo: str = Field(default="", max_length=5000)
-    development: str = Field(max_length=3000, description="발달 수준(아이 개월 수 기준)")
-    support: str = Field(max_length=3000, description="교사가 해 준 지원")
-    reaction: str = Field(max_length=3000, description="아이의 반응")
-    plan: str = Field(max_length=3000, description="앞으로의 지원")
+    content: str = Field(max_length=6000, description="관찰일지 한 단락: 발달 수준(아이 개월 수 기준) → 교사의 지원 → 아이의 반응 → 앞으로의 지원")
 
 
 class AreaJournalPatch(BaseModel):
-    """Only the fields that are sent change; the four parts must stay filled."""
+    """Only the fields that are sent change; the paragraph must stay filled."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -59,10 +57,7 @@ class AreaJournalPatch(BaseModel):
     area: AreaName | None = None
     observed_date: date | None = None
     memo: str | None = Field(default=None, max_length=5000)
-    development: str | None = Field(default=None, max_length=3000)
-    support: str | None = Field(default=None, max_length=3000)
-    reaction: str | None = Field(default=None, max_length=3000)
-    plan: str | None = Field(default=None, max_length=3000)
+    content: str | None = Field(default=None, max_length=6000)
 
 
 class AreaJournalEntry(BaseModel):
@@ -71,10 +66,7 @@ class AreaJournalEntry(BaseModel):
     area: str
     observed_date: str
     memo: str
-    development: str
-    support: str
-    reaction: str
-    plan: str
+    content: str = Field(description="관찰일지 한 단락")
     age_months: int | None = Field(description="관찰일 기준 개월 수(저장할 때 계산)")
     version: int
     created_at: str
@@ -116,7 +108,8 @@ def overview(teacher: CurrentTeacher, services: ServicesDependency, date_from: F
 @area_journal_router.post(
     "/children/{child_id}/area-journals/draft", status_code=202, response_model=JobResponse,
     summary="영역 관찰일지 AI 초안",
-    description="메모와 아이 개월 수로 발달 수준·교사의 지원·아이의 반응·앞으로의 지원 네 부분 초안을 만듭니다. 결과는 작업의 result입니다.",
+    description="메모와 아이 개월 수로 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원이 이어지는 한 단락 초안(content)을 만듭니다. "
+                "결과는 작업의 result입니다.",
 )
 def draft(child_id: str, body: AreaJournalDraft, teacher: CurrentTeacher, services: ServicesDependency,
           protect_text: bool = False) -> JobResponse:
