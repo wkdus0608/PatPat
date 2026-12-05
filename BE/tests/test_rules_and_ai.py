@@ -137,10 +137,11 @@ def test_find_names_ignores_one_letter_names():
 
 
 # --- lint / schemas ---------------------------------------------------------------------------------------
-def test_lint_flags_teacher_led_words_and_unsupported_feelings_only():
-    warnings = lint_notice("선생님이 낙엽 줍기를 유도했어요. 아이들은 신나게 놀았어요.", source_text="낙엽 줍기")
-    assert {(item["code"], item["word"]) for item in warnings} == {("TEACHER_LED", "유도했"), ("UNSUPPORTED_FEELING", "신나")}
-    assert lint_notice("아이들이 신나서 달렸어요.", source_text="신나서 달림") == []
+def test_lint_flags_teacher_led_words_but_not_filled_in_feelings():
+    # 2026-12-05 user decision: feelings the memo lacks ('신나게') may be filled in, so only teacher-led wording is flagged
+    warnings = lint_notice("선생님이 낙엽 줍기를 유도했어요. 아이들은 신나게 놀았어요.")
+    assert [(item["code"], item["word"]) for item in warnings] == [("TEACHER_LED", "유도했")]
+    assert lint_notice("아이들이 신나서 달렸어요.") == []
 
 
 def test_notice_keeps_example_and_observed_emoticons():

@@ -421,3 +421,27 @@ FE 전용 계획에 따라 이름 한 번 표시·화면용 이름순 정렬·�
 8. 문서: AGENTS.md 3절 규칙 1~3, SPEC AC1과 7절(EV-01 예외), EVAL_DESIGN의 AC1 행과 실행 수, README 핵심 테스트 표(메모 없는 아이)와 잠정 목표 지표를 같은 결정으로 고쳤다.
 
 규칙 파일: `notice/guide.md`('지어내지 않는 것' 절 → '사실로만 쓰는 것', 머리말·구성 6·채우기 줄), `common/trend.md`('입력에 없는 관심은 지어내지 않는다' 삭제), `observation/guide.md` 분기 절(이 작업에는 지어냄 금지가 없음, 안전 항목), `observation/examples.md` 예시 설명.
+
+### 남은 금지 정리 — 2026-12-05
+
+같은 결정으로 알림장·관찰일지 프롬프트 세 줄과 알림장 후처리 두 곳을 더 고쳤다.
+
+- 프롬프트: 공통 단락의 '입력에 없는 장소 이름이나 시각은 더하지 않는다'를 '입력에 적힌 장소나 시각은 다른 것으로 바꾸지 않는다'로 바꾸고, 개별 단락의 '입력에 없는 시각·장소 이름·다른 활동은 새로 만들지 않는다'는 지웠다. 분기 관찰일지의 아이 특성 줄은 '표현 수준을 맞출 때만 쓰고 사실로 쓰지 않는다'에서 '지어 쓰는 장면을 그 아이답게 만드는 데 쓴다(건강·알레르기·가정 사정은 쓰지 않는다)'로 바꿨다.
+- 알림장 점검: 입력에 없는 감정 낱말(즐거워·신나·뿌듯 등)을 경고하던 `UNSUPPORTED_FEELING`을 더 만들지 않는다. 지어 채운 알림장마다 경고가 붙기 때문이다. 교사 주도 표현 경고와 링크 삭제는 그대로다. 그 전에 저장된 알림장을 읽을 수 있게 응답 형식의 값은 남겼다.
+- 알림장 정리: 메모에 없는 해석 문장('…느낌을 살펴보는 모습이었어요', '관심을 넓혀 볼 수 있었어요')을 지우던 후처리를 뺐다. 하원 안내·가정 연계 맺음말 삭제는 그대로다.
+- 그대로 둔 것: 아이 메모에 시각이 없을 때 개별 단락 맨 앞의 활동 시간대를 지우는 후처리(`drop_unconfirmed_time_prefix`)는 공통 활동의 시각이 다른 장면에 붙는 문제(EV-25, 낮잠)를 막으므로 남겼다. 날짜별 관찰일지와 녹음 추출의 근거 규칙도 그대로다.
+- 문서: README 'AI 활용 및 검증 원칙'의 사실성 줄, ARCHITECTURE 생성 근거 줄의 감정 경고 언급.
+
+| 실행 | 결과 |
+| --- | --- |
+| BE `python -m pytest -q` | **549 통과** |
+| 골든 `tests/test_patpat_golden.py` (가짜 AI) | **11/11 통과** |
+| 평가 검사 `evals/test_evals.py` | **17 통과** |
+| FE `pnpm test` | **317 통과** |
+
+기대값 변경과 이유(모두 사용자 지시 '지어냄 금지를 없애'의 범위):
+
+1. `test_rules_and_ai.py`: `test_lint_flags_teacher_led_words_and_unsupported_feelings_only` → `test_lint_flags_teacher_led_words_but_not_filled_in_feelings`. '신나게'가 입력에 없어도 경고하지 않고 '유도했'만 경고해야 한다.
+2. `test_pipeline_api.py::test_generated_text_is_masked_and_checked`: 경고에 `UNSUPPORTED_FEELING`이 없어야 한다. 교사 주도 경고와 다른 아이 이름 가림 검사는 그대로다.
+3. `test_notices_api.py::test_revision_prompt_keeps_other_childrens_names_out_and_checks_the_result`: 수정 후보의 경고가 `{UNSUPPORTED_FEELING 신나}`에서 빈 목록으로 바뀌었다. 다른 아이 이름 가림 검사는 그대로다.
+4. `test_pipeline_api.py`: `test_notice_omits_unobserved_reflections_and_preserves_a_reported_sensation` → `test_notice_keeps_a_filled_in_reflection`. 메모에 없는 해석 문장이 그대로 남아야 한다. 지울 때와 남길 때를 가르던 나머지 두 검사는 지우는 기능이 없어져 뺐다.

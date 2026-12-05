@@ -263,7 +263,7 @@ def test_revision_prompt_keeps_other_childrens_names_out_and_checks_the_result(t
         call = env.app.state.ai_client.calls_for(AITask.REVISE)[0]
         assert "서윤" not in call.user_text and "이든" not in call.user_text
         assert "서윤" not in revision["candidate_text"] and "친구와 신나게" in revision["candidate_text"]
-        assert {(w["code"], w["word"]) for w in revision["warnings"]} == {("UNSUPPORTED_FEELING", "신나")}
+        assert revision["warnings"] == []  # a filled-in feeling ('신나게') is no longer flagged (2026-12-05)
 
 
 def test_revision_without_an_ai_key_answers_503_while_editing_still_works(tmp_path):

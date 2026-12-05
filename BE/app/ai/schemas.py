@@ -170,9 +170,6 @@ def require_text(data: dict, key: str) -> str:
 
 
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
-_UNOBSERVED_REFLECTION = re.compile(
-    r"(느낌)을\s*살펴보는\s*모습이었|(관심)을\s*(?:넓혀|키워)\s*볼\s*수\s*있었"
-)
 _INCIDENT_START = re.compile(r"^(?:이후에?|그\s*뒤|나중에)\s")
 _INCIDENT_DETAIL = re.compile(r"부딪|넘어[져졌짐]|쓸[렸림]|까[졌짐]|긁[혔힘]|다[쳤침]|다툼|밀었|밴드|상처")
 _PEER_INJURY_DETAILS = re.compile(
@@ -200,22 +197,6 @@ def _preserve_confirmed_color(text: str, source: str, *, journal: bool = False) 
     return text if color in text else f"{text.rstrip()} {confirmed}"
 
 
-def drop_unobserved_reflections(text: str, source: str) -> str:
-    """Remove standalone, unsupported follow-up interpretations after the actual observation."""
-    parts = re.split(r"(?<=[.!?])(\s+)", text)
-    evidence = _bigrams(source)
-    for index in range(2, len(parts), 2):
-        match = _UNOBSERVED_REFLECTION.search(parts[index])
-        focus = match and (match[1] or match[2])
-        if not focus or focus in source:
-            continue
-        other_sentences = _bigrams(" ".join(parts[:index:2] + parts[index + 2::2]))
-        new_evidence = (_bigrams(parts[index]) & evidence) - other_sentences
-        if len(new_evidence) <= 3:
-            parts[index - 1:index + 1] = ["", ""]
-    return "".join(parts)
-
-
 _ROUTINE_CLOSING = re.compile(
     r"(?:(?:자세한\s+(?:이야기|상황|내용)[은는]|"
     r"(?:(?:자세한\s+(?:이야기|상황|내용)가|[^\"“.!?\n]+?에\s*대해)\s+)?"
@@ -227,8 +208,9 @@ _ROUTINE_CLOSING = re.compile(
 )
 
 
-def clean_routine_notice(text: str, source: str) -> str:
-    text = drop_unobserved_reflections(text, source)
+def clean_routine_notice(text: str) -> str:
+    # Filled-in reflections ('…느낌을 살펴보는 모습이었어요') are no longer deleted (user decision, 2026-12-05);
+    # only the routine pickup and home-talk closings go.
     parts = re.split(r"(?<=[.!?^])(\s+)", text)
     for index in range(0, len(parts), 2):
         if _ROUTINE_CLOSING.fullmatch(parts[index].strip()):
@@ -315,7 +297,7 @@ def _preserve_incident_facts(text: str, source: str, subject: str, *, journal: b
 
 def render_notice(data: dict, *, incident: bool, unresolved_side: bool = False, source: str = "", subject: str = "") -> str:
     if not incident:
-        text = clean_routine_notice(require_text(data, "text"), source)
+        text = clean_routine_notice(require_text(data, "text"))
         return _preserve_confirmed_color(text, source)
 
     body = data.get("text")
@@ -341,7 +323,7 @@ def render_notice(data: dict, *, incident: bool, unresolved_side: bool = False, 
         for part in re.split(r"(?<=[.!?])(\s+)", special_notes)
     )
     section = "\n".join((NOTICE_INCIDENT_HEADING, special_notes, *markers))
-    body = clean_routine_notice(body, source) or _recover_routine(source, journal=False)
+    body = clean_routine_notice(body) or _recover_routine(source, journal=False)
     body = mask_transport_peers(_preserve_confirmed_color(body, source), subject, "친구")
     return "\n\n".join(part for part in (body, section) if part)
 

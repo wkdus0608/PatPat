@@ -10,7 +10,9 @@ NoticeStatus = Literal["작성중", "검토중", "완료"]
 class WarningItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    code: Literal["TEACHER_LED", "UNSUPPORTED_FEELING", "LINK_REMOVED"]  # LINK_REMOVED: 입력에 없는 링크를 지움(R5)
+    # LINK_REMOVED: 입력에 없는 링크를 지움(R5). UNSUPPORTED_FEELING(입력에 없는 감정)은 2026-12-05 지어냄 금지를 없애며
+    # 더 만들지 않는다. 그 전에 저장된 알림장을 읽을 수 있게 값만 남긴다.
+    code: Literal["TEACHER_LED", "UNSUPPORTED_FEELING", "LINK_REMOVED"]
     word: str
 
 
@@ -29,7 +31,7 @@ class NoticeResponse(BaseModel):
     needs_check: bool = Field(description="아이 개별 메모가 없어, 개별 단락을 반 공통 활동과 아이 개월 수로 AI가 지어 쓴 초안이면 true(2026-12-04부터. 그 전에는 공통 단락만 들어갔다)")
     incident: bool
     from_recording: bool
-    warnings: list[WarningItem] = Field(description="교사 주도 표현·입력에 없는 감정 같은 점검 결과(막지 않고 알립니다)")
+    warnings: list[WarningItem] = Field(description="교사 주도 표현·지운 링크 같은 점검 결과(막지 않고 알립니다)")
     edit_ratio: float = Field(description="AI 초안에서 교사가 고친 정도. 0이면 그대로, 1에 가까울수록 많이 고침")
     can_share: bool = Field(description="완료된 알림장만 공유할 수 있습니다.")
     share_text: str | None = Field(description="공유할 때 복사할 글. 완료 전에는 null")

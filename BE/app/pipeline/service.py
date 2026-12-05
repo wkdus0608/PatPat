@@ -501,8 +501,7 @@ class PipelineService:
             ages=[child.age_months for child in ctx.present if child.age_months is not None],
         )
         text = schemas.require_text(self._call(request, ctx, visible_child="").data, "text")
-        source = "\n".join([common_text, *(item["answer"] for item in answers)])
-        return mask_names(schemas.clean_routine_notice(text, source), output_names(ctx.all_names, request.user_text))
+        return mask_names(schemas.clean_routine_notice(text), output_names(ctx.all_names, request.user_text))
 
     # --- answers ---------------------------------------------------------------------------------------------------------------------
     def submit_answers(self, teacher_id: str, session_id: str, answers: list[dict], skip_remaining: bool,
@@ -612,7 +611,7 @@ class PipelineService:
         source = " ".join([block.text, ctx.common.text if ctx.common else "", *(item["answer"] for item in inputs["answers"])])
         text = keep_example_emoticons(text, ctx.writing_examples, source)
         text, removed_links = remove_unsourced_links(text, source)  # never the tone sample: it can carry injected links
-        warnings = lint_notice(text, source) + [{"code": "LINK_REMOVED", "word": link} for link in removed_links]
+        warnings = lint_notice(text) + [{"code": "LINK_REMOVED", "word": link} for link in removed_links]
         return {"text": text, "needs_check": not block.text.strip(), "incident": inputs["incident"], "warnings": warnings}
 
     def _save_notice(self, ctx: DraftContext, inputs: dict, individual: str) -> dict:

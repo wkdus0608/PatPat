@@ -118,7 +118,7 @@ class NoticeService:
     def revision_warnings(self, notice: dict, revision: dict) -> list[dict]:
         if revision["status"] != "completed" or not revision["candidate_text"]:
             return []
-        return lint_notice(revision["candidate_text"], notice["edited_text"] + " " + revision["instruction"])
+        return lint_notice(revision["candidate_text"])
 
     def adopt(self, teacher_id: str, notice_id: str, revision_id: str, expected_version: int) -> dict:
         self._idle(teacher_id, notice_id)

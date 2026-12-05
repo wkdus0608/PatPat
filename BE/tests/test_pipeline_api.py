@@ -57,14 +57,12 @@ def test_notice_separates_confirmed_ordinary_activity_from_a_later_incident():
     assert render_notice(response, incident=True, source=accident) == f"특이사항\n{activity} {accident}"
 
 
-def test_notice_omits_unobserved_reflections_and_preserves_a_reported_sensation():
+def test_notice_keeps_a_filled_in_reflection():
+    # 2026-12-05 user decision: a draft may fill the day in, so an interpretation the memo lacks is no longer deleted
     action = "오늘 노란 스펀지를 오른손으로 두 번 눌러 보았어요."
     reflection = "손의 힘을 조절하며 스펀지가 눌리는 느낌을 살펴보는 모습이었답니다."
     response = {"text": f"{action} {reflection}"}
-    assert render_notice(response, incident=False, source="노란 스펀지를 오른손으로 두 번 눌렀다.") == action
-    assert render_notice(response, incident=False, source="스펀지를 눌렀고 느낌을 살펴봤다고 말했다.") == response["text"]
-    mixed = {"text": f"{action} 파란 바구니에 스펀지를 담으며 눌리는 느낌을 살펴보는 모습이었답니다."}
-    assert render_notice(mixed, incident=False, source="스펀지를 눌렀다. 파란 바구니에 스펀지를 담았다.") == mixed["text"]
+    assert render_notice(response, incident=False, source="노란 스펀지를 오른손으로 두 번 눌렀다.") == response["text"]
 
 
 def test_notice_keeps_pickup_guidance_only_in_the_incident_section(tmp_path):
@@ -729,7 +727,8 @@ def test_generated_text_is_masked_and_checked(tmp_path):
         text = notice_of(env, session["session_id"], ids["다온"])
         assert "서윤" not in text["edited_text"] and "친구와" in text["edited_text"]
         codes = {(w["code"], w["word"]) for w in text["warnings"]}
-        assert ("TEACHER_LED", "유도했") in codes and ("UNSUPPORTED_FEELING", "신나") in codes
+        # a filled-in feeling ('신나게') is no longer flagged (2026-12-05); teacher-led wording still is
+        assert ("TEACHER_LED", "유도했") in codes and all(code != "UNSUPPORTED_FEELING" for code, _ in codes)
         assert text["generated_text"] == text["edited_text"]
 
 
