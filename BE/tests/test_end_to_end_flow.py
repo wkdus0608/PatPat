@@ -37,8 +37,6 @@ def test_the_whole_evening_from_quick_notes_to_the_journal(tmp_path):
         fill(env, state, "이든", "이든이는 서윤이를 밀었어요.", ("사회관계",), place="미끄럼틀 앞")
         fill(env, state, "서윤", block_of(state, "서윤")["text"] + "\n서윤이는 선생님 손을 잡고 진정했어요.", ("사회관계",))
         assert client.patch(f"{V2}/sessions/{sid}/blocks/{block_of(state, '하린')['block_id']}", headers=auth, json={"absent": True}).status_code == 200
-        suggested = client.post(f"{V2}/sessions/{sid}/blocks/{block_of(state, '다온')['block_id']}/suggest-areas", headers=auth).json()
-        assert "자연탐구" in suggested["areas"]
 
         # --- one cross-check; an incident is written softly without asking the teacher ---
         drafted = client.post(f"{V2}/sessions/{sid}/generate", headers=auth).json()
@@ -95,21 +93,21 @@ def test_the_whole_evening_from_quick_notes_to_the_journal(tmp_path):
         assert task_counts == {
             # 2026-12-04: the child with no memo is written from the activity and age, so one more draft call
             AITask.REVIEW: 1, AITask.COMMON: 1, AITask.INDIVIDUAL: 4, AITask.REVISE: 1,
-            AITask.JOURNAL_COMMON: 1, AITask.JOURNAL_INDIVIDUAL: 3, AITask.AREAS: 1,
+            AITask.JOURNAL_COMMON: 1, AITask.JOURNAL_INDIVIDUAL: 3,
         }
-        # one fixed rules block per task group (area suggestion, notice, journal) since R22
-        assert len({call.system_text for call in fake.calls}) == 3
+        # one fixed rules block per task group (notice, journal) since R22; the area suggestion that was a third is gone
+        assert len({call.system_text for call in fake.calls}) == 2
         assert len({call.system_text for call in fake.calls if call.task in (AITask.REVIEW, AITask.COMMON, AITask.INDIVIDUAL, AITask.REVISE)}) == 1
-        assert fake.calls[0].task == AITask.AREAS and fake.calls_for(AITask.REVIEW)[0] is fake.calls[1]
+        assert fake.calls[0] is fake.calls_for(AITask.REVIEW)[0]
         usage = client.get(f"{V2}/usage/ai", headers=auth).json()
-        assert usage["totals"]["calls"] == len(fake.calls) == 12 and usage["totals"]["errors"] == 0
+        assert usage["totals"]["calls"] == len(fake.calls) == 11 and usage["totals"]["errors"] == 0
         assert {row["task"]: row["calls"] for row in usage["by_task"]} == {task.value: count for task, count in task_counts.items()}
 
         # --- privacy: no prompt for one child carries another child's name, and no text names another child ---
         for call in fake.calls:
             if call.task == AITask.REVIEW:
                 continue  # the class-wide cross-check sees the whole class on purpose
-            own_name = call.payload.get("name") or ("다온" if call.task == AITask.AREAS else None)
+            own_name = call.payload.get("name")
             leaked = [name for name in NAMES if name != own_name and name in call.user_text]
             assert not leaked, (call.task, own_name, leaked)
         for name in ("다온", "이든", "서윤", "지안"):

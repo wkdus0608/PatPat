@@ -31,7 +31,7 @@ from app.journal.service import JournalService
 from app.notices.store import CONFIRMED, NoticeStore
 from app.profile.store import ProfileStore
 from app.rules.loader import RulesBundle, age_band_from_label, age_band_from_months
-from app.sessions.store import SessionStore
+from app.sessions.store import SessionStore, without_areas
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,6 @@ class DraftContext:
     common: BlockCtx | None  # None when the common block is empty
     blocks: dict[str, BlockCtx]  # child_id -> that child's block
     writing_examples: str | None
-    areas_missing: list[dict] = field(default_factory=list)
     protect_text: bool = False
     # 2026-12-04: what earlier rounds already asked (SessionStore.settled) and the children whose notice is confirmed,
     # which making the drafts again leaves as they are
@@ -92,7 +91,7 @@ class DraftContext:
 def common_snapshot(common: BlockCtx | None) -> dict | None:
     if common is None:
         return None
-    return {"text": common.text, "areas": list(common.areas), "place": common.place, "time_text": common.time_text}
+    return {"text": common.text, "place": common.place, "time_text": common.time_text}
 
 
 def mode_and_answers(flags: list[dict], child_id: str) -> tuple[str, list[dict]]:
@@ -180,7 +179,7 @@ class PipelineService:
         classroom = self.profile.get_classroom(teacher_id, session["classroom_id"])
         blocks = self.sessions.list_blocks(session_id) if input_blocks is None else input_blocks
         common_block = next((block for block in blocks if block["is_common"]), None)
-        roster, absent, child_blocks, missing = [], set(), {}, []
+        roster, absent, child_blocks = [], set(), {}
         for block in blocks:
             if block["is_common"]:
                 continue
@@ -197,8 +196,6 @@ class PipelineService:
                 self._ctx_block(block), place=block["place"] or (common_block or {}).get("place"),
                 time_text=block["time_text"] or (common_block or {}).get("time_text"), inherited_meta=inherited,
             )
-            if block["filled"] and not block["absent"] and not block["areas"]:
-                missing.append({"block_id": block["block_id"], "child_id": block["child_id"]})
         common = None
         if common_block is not None and common_block["filled"]:
             common = self._ctx_block(common_block)
@@ -212,7 +209,7 @@ class PipelineService:
             locked = {notice["child_id"] for notice in self.sessions.notice_summaries(session_id) if notice["status"] == CONFIRMED}
         return DraftContext(
             teacher_id=teacher_id, session=session, cls=cls, roster=roster, absent=absent, common=common,
-            blocks=child_blocks, writing_examples=examples, areas_missing=missing,
+            blocks=child_blocks, writing_examples=examples,
             protect_text=input_blocks is None and is_protected(session),
             settled=self.sessions.settled(session), locked=locked,
         )
@@ -237,7 +234,7 @@ class PipelineService:
 
     # --- validation ----------------------------------------------------------------------------------------------------------
     @staticmethod
-    def _check_inputs(ctx: DraftContext, *, allow_missing_areas: bool) -> None:
+    def _check_inputs(ctx: DraftContext) -> None:
         if not ctx.present:
             raise ApiError(status_code=422, code="NO_CHILDREN", message="출석한 아이가 없어요. 아이를 등록하거나 결석 표시를 확인해 주세요.")
         if not ctx.writable:
@@ -249,16 +246,10 @@ class PipelineService:
                 raise ApiError(status_code=409, code="ALL_CONFIRMED",
                                message="적은 내용이 있는 아이는 모두 확정했어요. 다시 만들 아이가 있으면 그 아이의 확정을 취소해 주세요.")
             raise ApiError(status_code=422, code="NOTHING_TO_WRITE", message="적은 내용이 없어요. 오늘 있었던 일을 한 곳이라도 적어 주세요.")
-        if ctx.areas_missing and not allow_missing_areas:
-            raise ApiError(
-                status_code=422, code="AREAS_REQUIRED", message="관찰영역을 고르지 않은 입력이 있어요. 영역을 하나 이상 골라 주세요.",
-                details={"block_ids": [item["block_id"] for item in ctx.areas_missing]},
-            )
 
     # --- generate --------------------------------------------------------------------------------------------------------------
     def start_generate(
-        self, teacher_id: str, session_id: str, *, ask_missing_areas: bool = False, prepare_journals: bool = False,
-        manual_areas: bool = False, protect_text: bool = False,
+        self, teacher_id: str, session_id: str, *, prepare_journals: bool = False, protect_text: bool = False,
     ) -> dict:
         session = self.sessions.require(teacher_id, session_id)
         if session["status"] not in ("writing", "failed"):
@@ -268,7 +259,7 @@ class PipelineService:
         self.sessions.ensure_blocks(teacher_id, session_id)
         self.sessions.fold_leftover_answers(teacher_id, session_id)  # a failed round's answers stay in the notes
         ctx = self._load(teacher_id, session_id)
-        self._check_inputs(ctx, allow_missing_areas=manual_areas or ask_missing_areas)
+        self._check_inputs(ctx)
         self.sessions.begin_generation(
             session_id, snapshot=json.dumps({"common": common_snapshot(ctx.common), "protect_text": protect_text}, ensure_ascii=False),
             rules_hash=self.rules.rules_hash, model=self.ai.model,
@@ -276,17 +267,13 @@ class PipelineService:
         trace_input = {
             "common": common_snapshot(ctx.common),
             "children": [
-                {"child_id": child.child_id, "text": ctx.blocks[child.child_id].text,
-                 "areas": list(ctx.blocks[child.child_id].areas), "absent": child.child_id in ctx.absent}
+                {"child_id": child.child_id, "text": ctx.blocks[child.child_id].text, "absent": child.child_id in ctx.absent}
                 for child in ctx.roster if ctx.blocks[child.child_id].text.strip() or child.child_id in ctx.absent
             ],
         }
         return self.jobs.start(
             teacher_id, "generate", session_id,
-            lambda: self._run_generate(
-                teacher_id, session_id, ask_missing_areas=ask_missing_areas,
-                prepare_journals=prepare_journals, manual_areas=manual_areas,
-            ),
+            lambda: self._run_generate(teacher_id, session_id, prepare_journals=prepare_journals),
             on_error=lambda code: self.sessions.set_status(session_id, "failed", error_code=code),
             trace_input=trace_input,
         )
@@ -399,23 +386,9 @@ class PipelineService:
         review["flags"].extend(self._metadata_questions(ctx, data, sources))
         return review
 
-    def _run_generate(
-        self, teacher_id: str, session_id: str, *, ask_missing_areas: bool, prepare_journals: bool, manual_areas: bool,
-    ) -> dict:
+    def _run_generate(self, teacher_id: str, session_id: str, *, prepare_journals: bool) -> dict:
         ctx = self._load(teacher_id, session_id)
-        review = self.review_context(
-            ctx, prepare_journals=prepare_journals, ask_thin=True, collect_metadata=manual_areas, only_omissions=True,
-        )
-        if manual_areas:
-            review["manual_areas"] = True
-        elif ask_missing_areas and ctx.areas_missing:
-            missing_ids = {item["child_id"] for item in ctx.areas_missing}
-            with ThreadPoolExecutor(max_workers=self.parallelism, thread_name_prefix="patpat-areas") as pool:
-                area_flags = list(pool.map(
-                    carry(lambda child: self._area_question(ctx, child)),
-                    (child for child in ctx.present if child.child_id in missing_ids),
-                ))
-            review["flags"].extend(area_flags)
+        review = self.review_context(ctx, prepare_journals=prepare_journals, ask_thin=True, only_omissions=True)
         self.sessions.replace_flags(session_id, review["flags"])
         stored = {"review_json": json.dumps(review, ensure_ascii=False), "common_paragraph": None}
         if review["flags"]:
@@ -470,19 +443,6 @@ class PipelineService:
                     "question": f"{name} 관찰의 {label}은 ‘{value}’로 기록할까요?", "options": [value],
                 })
         return flags
-
-    def _area_question(self, ctx: DraftContext, child: ChildCtx) -> dict:
-        block = ctx.blocks[child.child_id]
-        request = prompts.build_areas(self.rules, text=mask_names(block.text, ctx.other_names(child.child_id)))
-        try:
-            areas = schemas.parse_areas(self._call(request, ctx).data)
-        except AIError:
-            areas = []
-        question = (
-            f"{child.name}의 추천 관찰영역은 {', '.join(areas)}입니다. 이대로 할까요?"
-            if areas else f"{child.name}의 관찰영역을 입력에서 찾기 어려웠어요. 어떤 영역으로 할까요?"
-        )
-        return {"kind": "area", "child_ids": [child.child_id], "question": question, "options": areas}
 
     def _write_common(self, ctx: DraftContext, flags: list[dict]) -> str:
         assert ctx.common is not None
@@ -684,15 +644,6 @@ class PipelineService:
             raise ApiError(status_code=422, code="CHILD_ABSENT", message="결석으로 표시된 아이예요.")
         if not ctx.blocks[child_id].text.strip() and ctx.common is None:
             raise ApiError(status_code=422, code="NOTHING_TO_WRITE", message="이 아이에 대해 적은 내용이 없어요.")
-        missing_blocks = [item["block_id"] for item in ctx.areas_missing if item["child_id"] == child_id]
-        if missing_blocks:
-            review = json.loads(session["review_json"] or "{}")
-            if not review.get("manual_areas") and not any(
-                flag["kind"] == "area" and child_id in flag["child_ids"] and flag["status"] == "skipped"
-                for flag in self.sessions.list_flags(session_id)
-            ):
-                raise ApiError(status_code=422, code="AREAS_REQUIRED", message="관찰영역을 하나 이상 골라 주세요.",
-                               details={"block_ids": missing_blocks})
         return self.jobs.start(
             teacher_id, "regenerate_child", ref_id, lambda: self._run_regenerate(teacher_id, session_id, child_id, protect_text),
         )
@@ -715,7 +666,7 @@ class PipelineService:
                      or flag["kind"] not in observations.SOURCE_CONFIRMATION_KINDS]
         common_paragraph = session["common_paragraph"] or ""
         stored = json.loads(session["snapshot"]) if session["snapshot"] else {}
-        if stored.get("common") != common_snapshot(ctx.common):  # the common block changed since it was written
+        if without_areas(stored.get("common")) != common_snapshot(ctx.common):  # the common block changed since it was written
             common_paragraph = self._write_common(ctx, flags) if ctx.common else ""
             self.sessions.set_status(
                 session_id, session["status"], common_paragraph=common_paragraph,

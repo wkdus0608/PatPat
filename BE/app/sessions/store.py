@@ -14,6 +14,12 @@ EDITABLE_STATUSES = ("writing", "failed", "reviewing")
 FOLDED_KINDS = ("missing_fact", "conflict", "unresolved", "ambiguous")
 
 
+def without_areas(common: dict | None) -> dict | None:
+    """2026-12-07: a notice does not depend on the observation areas. Sessions written before that stored the common
+    block's areas in their snapshot, so the stored value is read without them."""
+    return None if common is None else {key: value for key, value in common.items() if key != "areas"}
+
+
 def _not_found(message: str = "작성 세션을 찾을 수 없습니다.") -> ApiError:
     return ApiError(status_code=404, code="NOT_FOUND", message=message)
 
@@ -432,9 +438,9 @@ class SessionStore:
         """True when the common block was edited after its paragraph was written (only meaningful while reviewing)."""
         if session["status"] != "reviewing" or not session["snapshot"]:
             return False
-        written = json.loads(session["snapshot"]).get("common")
+        written = without_areas(json.loads(session["snapshot"]).get("common"))
         common = next((block for block in blocks if block["is_common"]), None)
         current = None
         if common is not None and common["filled"]:
-            current = {"text": common["text"], "areas": common["areas"], "place": common["place"], "time_text": common["time_text"]}
+            current = {"text": common["text"], "place": common["place"], "time_text": common["time_text"]}
         return written != current

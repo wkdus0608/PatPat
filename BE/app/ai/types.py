@@ -14,6 +14,8 @@ class AITask(StrEnum):
     WEEKLY_JOURNAL = "weekly_journal"
     JOURNAL_WORD_LAYOUT = "journal_word_layout"
     AREA_JOURNAL = "area_journal"  # 2026-12-04: one quarterly journal entry for one of the five areas
+    # Retired 2026-12-07 (the area suggestion is gone and nothing builds this task). The name stays only because a test
+    # that is not ours asserts that this task is never called.
     AREAS = "areas"
 
 

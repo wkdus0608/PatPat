@@ -152,10 +152,6 @@ def _journal_word_layout(request: AIRequest) -> dict:
     return {"placements": placements if "관찰내용" in used_fields else []}
 
 
-def _areas(request: AIRequest) -> dict:
-    return {"areas": default_areas(request.payload["text"])}
-
-
 def _recording_observations(request: AIRequest) -> dict:
     observations = []
     roster = request.payload["roster"]
@@ -185,7 +181,6 @@ DEFAULT_HANDLERS: dict[AITask, Callable[[AIRequest], dict]] = {
     AITask.WEEKLY_JOURNAL: _weekly_journal,
     AITask.AREA_JOURNAL: _area_journal,
     AITask.JOURNAL_WORD_LAYOUT: _journal_word_layout,
-    AITask.AREAS: _areas,
 }
 
 

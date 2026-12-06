@@ -2,10 +2,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
 
-from app.ai import prompts, schemas
-from app.ai.privacy import mask_names
-from app.ai.types import AIError
-from app.api.ai_errors import ai_error_to_api
 from app.api.common_responses import COMMON_ERROR_RESPONSES
 from app.auth.dependencies import CurrentTeacher
 from app.children.router import private_response
@@ -14,7 +10,6 @@ from app.profile.schemas import ClassroomResponse
 from app.rules.loader import age_band_from_label
 from app.services import Services, get_services
 from app.sessions.schemas import (
-    AreaSuggestion,
     BlockPatch,
     BlockResponse,
     FlagResponse,
@@ -95,31 +90,6 @@ def patch_block(
             raise ApiError(status_code=422, code="VALIDATION_ERROR", message=f"{key}는 null일 수 없습니다.")
     block = services.sessions.update_block(teacher.teacher_id, session_id, block_id, changes)
     return BlockResponse(**{key: value for key, value in block.items() if key != "child_active"})
-
-
-@sessions_router.post(
-    "/{session_id}/blocks/{block_id}/suggest-areas",
-    response_model=AreaSuggestion,
-    summary="관찰영역 추천",
-    description="글을 보고 영역을 미리 체크해 둘 후보를 돌려줍니다(저장하지 않음). 교사가 확인해 블록 수정으로 저장합니다.",
-)
-def suggest_areas(session_id: str, block_id: str, teacher: CurrentTeacher, services: ServicesDependency) -> AreaSuggestion:
-    services.sessions.require(teacher.teacher_id, session_id)
-    block = services.sessions.get_block(session_id, block_id)
-    if block is None:
-        raise ApiError(status_code=404, code="NOT_FOUND", message="입력 블록을 찾을 수 없습니다.")
-    if not block["text"].strip():
-        raise ApiError(status_code=422, code="EMPTY_BLOCK", message="글을 먼저 적어 주세요.")
-    others = [
-        item["child_name"] for item in services.sessions.list_blocks(session_id, only_active=False)
-        if item["child_id"] not in (None, block["child_id"])
-    ]
-    request = prompts.build_areas(services.rules, text=mask_names(block["text"], others))  # no other child's name leaves
-    try:
-        result = services.ai.call(request, teacher_id=teacher.teacher_id, session_id=session_id)
-    except AIError as error:
-        raise ai_error_to_api(error) from error
-    return AreaSuggestion(areas=schemas.parse_areas(result.data))
 
 
 __all__ = ["sessions_router", "session_response"]

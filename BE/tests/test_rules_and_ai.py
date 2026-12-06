@@ -9,7 +9,7 @@ import pytest
 from app.ai import observations, prompts, schemas
 from app.ai.anthropic_client import AnthropicClient, NotConfiguredAIClient
 from app.ai.factory import create_ai_client
-from app.ai.fake import FakeAIClient
+from app.ai.fake import FakeAIClient, default_areas
 from app.ai.gateway import AIGateway
 from app.ai.lint import keep_example_emoticons, lint_notice
 from app.ai.privacy import find_names, friend_labels, mask_names, output_names
@@ -211,7 +211,7 @@ def test_json_schemas_close_every_object():
             for value in node:
                 walk(value)
     for schema in (schemas.REVIEW_SCHEMA, schemas.TEXT_SCHEMA, schemas.CONTENT_SCHEMA,
-                   schemas.AREAS_SCHEMA, schemas.RECORDING_OBSERVATIONS_SCHEMA, schemas.AREA_JOURNAL_SCHEMA):
+                   schemas.RECORDING_OBSERVATIONS_SCHEMA, schemas.AREA_JOURNAL_SCHEMA):
         walk(schema)
 
 
@@ -231,13 +231,13 @@ def test_notice_and_journal_tasks_each_share_one_system_block_with_their_own_rul
         prompts.build_revise(bundle, child=child, current_text="글", instruction="짧게", source_text="입력", other_names=[]),
         prompts.build_journal_common(bundle, cls=CLS, text="공통", common=common),
         prompts.build_journal_individual(bundle, cls=CLS, child=child, text="개별", block=block, common=common, incident=False),
-        prompts.build_areas(bundle, text="낙엽"),
         prompts.build_recording_observations(bundle, transcripts={"r1": "다온이가 낙엽을 주웠어요."}, roster=[child]),
         prompts.build_weekly_journal(bundle, child_id=child.child_id, sources=[]),
         prompts.build_journal_word_layout(bundle, layout=[{"text": "관찰내용:"}], instructions="관찰내용만 채워 주세요."),
         prompts.build_area_journal(bundle, cls=CLS, child=child, area="자연탐구", observed_date="2026-12-04", memo="낙엽 놀이"),
     ]
-    assert {request.task for request in requests} == set(AITask)
+    # 2026-12-07: the area suggestion is gone; AITask.AREAS stays in the enum only because a test that is not ours names it
+    assert {request.task for request in requests} == set(AITask) - {AITask.AREAS}
     # 2026-12-04: the quarterly area journal is its own group. 2026-12-07 (user): it reads its own rule files instead of the
     # date-based journal's, and the recording extraction (part of the notice path) reads the notice rules, not every file.
     groups = {
@@ -245,7 +245,6 @@ def test_notice_and_journal_tasks_each_share_one_system_block_with_their_own_rul
         "recording": {AITask.RECORDING_OBSERVATIONS},
         "journal": {AITask.JOURNAL_COMMON, AITask.JOURNAL_INDIVIDUAL, AITask.WEEKLY_JOURNAL, AITask.JOURNAL_WORD_LAYOUT},
         "area_journal": {AITask.AREA_JOURNAL},
-        "all": {AITask.AREAS},
     }
     blocks = {}
     for name, tasks in groups.items():
@@ -260,7 +259,6 @@ def test_notice_and_journal_tasks_each_share_one_system_block_with_their_own_rul
     assert "notice/guide.md" in blocks["notice"] and "common/questioning.md" in blocks["notice"]
     assert "notice/" not in blocks["journal"] and "common/questioning.md" not in blocks["journal"]
     assert "common/StandardCurriculum.md" in blocks["journal"] and "observation/examples.md" in blocks["journal"]
-    assert bundle.text in blocks["all"]
     # 2026-12-07: the recording extraction reads exactly the notice rules (no curriculum, areas or observation files)
     assert blocks["recording"].removeprefix(prompts.SYSTEM_PREFACE) == blocks["notice"].removeprefix(prompts.NOTICE_PREFACE)
     assert blocks["recording"].removeprefix(prompts.SYSTEM_PREFACE).endswith(bundle.text_for(NOTICE_RULES))
@@ -402,18 +400,18 @@ def test_fake_review_marks_incidents_without_asking_and_hides_the_other_childs_n
 
 
 def test_fake_handlers_can_be_replaced_and_calls_are_recorded(bundle):
-    fake = FakeAIClient({AITask.AREAS: lambda request: {"areas": ["예술경험"]}})
-    request = prompts.build_areas(bundle, text="그림 그리기")
-    assert fake.complete(request).data == {"areas": ["예술경험"]}
-    assert fake.calls_for(AITask.AREAS) == [request]
-    del fake.handlers[AITask.AREAS]
+    fake = FakeAIClient({AITask.AREA_JOURNAL: lambda request: {"content": "그림을 그려 봄."}})
+    request = _request(bundle)
+    assert fake.complete(request).data == {"content": "그림을 그려 봄."}
+    assert fake.calls_for(AITask.AREA_JOURNAL) == [request]
+    del fake.handlers[AITask.AREA_JOURNAL]
     with pytest.raises(AIUnavailable):
         fake.complete(request)
 
 
-def test_fake_area_suggestion_uses_keywords(bundle):
-    result = FakeAIClient().complete(prompts.build_areas(bundle, text="낙엽을 던지며 큰거! 하고 말함"))
-    assert result.data["areas"] == ["신체운동·건강", "의사소통", "자연탐구"]
+def test_fake_keyword_areas_for_the_weekly_journal():
+    # the weekly journal's fake still picks an area from the words of a scene (the area suggestion itself is gone)
+    assert default_areas("낙엽을 던지며 큰거! 하고 말함") == ["신체운동·건강", "의사소통", "자연탐구"]
 
 
 # --- Claude client -----------------------------------------------------------------------------------------------
@@ -443,8 +441,9 @@ def _response(payload=None, *, stop_reason="end_turn", text=None):
     )
 
 
-def _request(bundle):
-    return prompts.build_areas(bundle, text="낙엽 줍기")
+def _request(bundle):  # any request will do for the client tests; one of the journal's is the simplest
+    return prompts.build_area_journal(bundle, cls=CLS, child=ChildCtx("A", "다온", age_months=26), area="자연탐구",
+                                      observed_date="2026-12-04", memo="낙엽 줍기")
 
 
 def test_claude_request_marks_the_rules_block_for_caching(bundle):
@@ -454,31 +453,31 @@ def test_claude_request_marks_the_rules_block_for_caching(bundle):
     assert kwargs["system"] == [{"type": "text", "text": _request(bundle).system_text, "cache_control": {"type": "ephemeral"}}]
     assert kwargs["messages"] == [{"role": "user", "content": _request(bundle).user_text}]
     assert kwargs["output_config"]["effort"] == "medium"
-    assert kwargs["output_config"]["format"] == {"type": "json_schema", "schema": schemas.AREAS_SCHEMA}
+    assert kwargs["output_config"]["format"] == {"type": "json_schema", "schema": schemas.AREA_JOURNAL_SCHEMA}
     assert "thinking" not in kwargs  # Opus 5.5 always thinks; no parameter needed
 
 
 @pytest.mark.parametrize("model,expected", [
     ("claude-opus-5-5", True), ("claude-sonnet-5-5", True), ("claude-haiku-5-5", False), ("claude-opus-4-8", False)])
 def test_server_side_fallbacks_follow_the_model(model, expected):
-    kwargs = AnthropicClient(api_key="x", model=model).build_kwargs(AIRequest(AITask.AREAS, "s", "u", None))
+    kwargs = AnthropicClient(api_key="x", model=model).build_kwargs(AIRequest(AITask.COMMON, "s", "u", None))
     assert ("fallbacks" in kwargs) is expected
     if expected:
         assert kwargs["betas"] == ["server-side-fallback-2026-07-01"] and kwargs["fallbacks"] == "default"
         assert "output_config" not in kwargs  # no schema and no effort given
-    assert "fallbacks" not in AnthropicClient(api_key="x", model=model, fallbacks=False).build_kwargs(AIRequest(AITask.AREAS, "s", "u", None))
+    assert "fallbacks" not in AnthropicClient(api_key="x", model=model, fallbacks=False).build_kwargs(AIRequest(AITask.COMMON, "s", "u", None))
 
 
 def test_claude_success_parses_json_and_maps_usage(bundle):
-    sdk = StubSDK(_response({"areas": ["자연탐구"]}))
+    sdk = StubSDK(_response({"content": "낙엽을 주워 봄."}))
     result = AnthropicClient(api_key="x", model="claude-opus-5-5", sdk=sdk).complete(_request(bundle))
-    assert result.data == {"areas": ["자연탐구"]} and result.model == "claude-opus-5-5"
+    assert result.data == {"content": "낙엽을 주워 봄."} and result.model == "claude-opus-5-5"
     assert (result.usage.input_tokens, result.usage.cache_creation_input_tokens, result.usage.cache_read_input_tokens) == (12, 300, 0)
     assert len(sdk.beta.messages.calls) == 1 and sdk.messages.calls == []  # fallbacks need the beta endpoint
 
 
 def test_claude_uses_plain_endpoint_when_fallbacks_are_off(bundle):
-    sdk = StubSDK(_response({"areas": []}))
+    sdk = StubSDK(_response({"content": ""}))
     AnthropicClient(api_key="x", model="claude-haiku-5-5", sdk=sdk).complete(_request(bundle))
     assert len(sdk.messages.calls) == 1 and sdk.beta.messages.calls == []
 
@@ -515,7 +514,7 @@ def test_factory_builds_the_configured_client():
     unconfigured = create_ai_client(Settings(ai_provider="anthropic", anthropic_api_key=""))
     assert isinstance(unconfigured, NotConfiguredAIClient)
     with pytest.raises(AINotConfigured):
-        unconfigured.complete(AIRequest(AITask.AREAS, "s", "u", None))
+        unconfigured.complete(AIRequest(AITask.COMMON, "s", "u", None))
     configured = create_ai_client(Settings(ai_provider="anthropic", anthropic_api_key="key", ai_model="claude-sonnet-5-5", ai_effort="low"))
     assert isinstance(configured, AnthropicClient) and configured.model == "claude-sonnet-5-5" and configured.effort == "low"
     with pytest.raises(ValueError):
@@ -537,7 +536,7 @@ def test_gateway_records_usage_and_failures(tmp_path, bundle):
                      teacher_id="T", session_id="S")
     with database.connect() as connection:
         rows = connection.execute("SELECT task, status, error_code, rules_hash, session_id FROM ai_calls ORDER BY rowid").fetchall()
-    assert [tuple(row) for row in rows] == [("areas", "ok", None, "hash123", "S"), ("common", "error", "AI_UNAVAILABLE", "hash123", "S")]
+    assert [tuple(row) for row in rows] == [("area_journal", "ok", None, "hash123", "S"), ("common", "error", "AI_UNAVAILABLE", "hash123", "S")]
 
 
 def test_notice_prompts_show_the_common_time_as_the_common_activitys(tmp_path):
@@ -550,7 +549,7 @@ def test_notice_prompts_show_the_common_time_as_the_common_activitys(tmp_path):
         fill(env, session, None, "간식 시간에 생일 축하를 했다.", ("사회관계",), place="교실", time_text="10:00")
         fill(env, session, "다온", "다온이는 낮잠 시간에 뒤척였다.", ("신체운동·건강",))
         fill(env, session, "이든", "이든이는 블록을 쌓았다.", ("자연탐구",), place="블록 영역", time_text="11:00")
-        job = env.client.post(f"{V2}/sessions/{session['session_id']}/generate?manual_areas=true", headers=env.headers).json()
+        job = env.client.post(f"{V2}/sessions/{session['session_id']}/generate", headers=env.headers).json()
         assert job["status"] == "completed", job
         calls = {call.payload["name"]: call.user_text for call in env.app.state.ai_client.calls_for(AITask.INDIVIDUAL)}
         assert "시간: 이 아이 입력에는 없음(반 공통 활동의 시간은 10:00" in calls["다온"]

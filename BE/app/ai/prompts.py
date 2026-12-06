@@ -109,8 +109,8 @@ def system_text(bundle: RulesBundle, task: AITask | None = None) -> str:
     """R22: notice calls get no curriculum or journal rules, journal calls no notice or questioning rules.
     2026-12-07 (user): areas belong to the journal only, and an old rule that conflicts with the current one is unlinked:
     the notice calls and the recording extraction get no curriculum, area or observation files, and the quarterly area
-    journal gets its own files instead of the date-based journal's old rules. The area suggestion keeps every file.
-    Each group's block is fixed, so it caches."""
+    journal gets its own files instead of the date-based journal's old rules. A task outside every group keeps every
+    file. Each group's block is fixed, so it caches."""
     if task in _NOTICE_TASKS:
         return NOTICE_PREFACE + "\n\n" + bundle.text_for(NOTICE_RULES)
     if task is AITask.RECORDING_OBSERVATIONS:  # quotes the transcript word for word, so it keeps the strict preface
@@ -827,17 +827,3 @@ def build_area_journal(
     payload = {"child_id": child.child_id, "name": child.name, "area": area, "observed_date": observed_date, "memo": memo,
                "age_months": child.age_months, "band": cls.band, "term": cls.term, "characteristics": traits or None}
     return _request(AITask.AREA_JOURNAL, bundle, user_text, schemas.AREA_JOURNAL_SCHEMA, payload)
-
-
-# --- area suggestion -------------------------------------------------------------------------------------------
-def build_areas(bundle: RulesBundle, *, text: str) -> AIRequest:
-    user_text = "\n".join(
-        [
-            "[작업] 관찰영역 추천",
-            "아래 글에서 볼 수 있는 표준보육과정 영역을 1~3개 고른다. 글에 근거가 있는 영역만 고르고, 근거가 없으면 빈 배열을 쓴다.",
-            "영역: " + ", ".join(AREAS),
-            "",
-            _wrap(text),
-        ]
-    )
-    return _request(AITask.AREAS, bundle, user_text, schemas.AREAS_SCHEMA, {"text": text})

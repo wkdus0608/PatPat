@@ -47,17 +47,17 @@ class AnswersBody(BaseModel):
     summary="알림장 만들기 시작",
     description="모든 아이의 입력을 한 번에 검토해 꼭 필요한 질문만 뽑고, 질문이 없으면 곧바로 아이별 초안을 씁니다. "
     "session.status가 asking이면 질문에 답하고(answers), reviewing이면 초안이 나온 것입니다. "
-    "manual_areas=true면 입력한 영역만 사용하고 비워 둔 영역은 질문하지 않습니다. "
     "작성 중(writing)이거나 실패(failed)한 세션에서만 시작할 수 있습니다. 초안을 만든 뒤 입력으로 돌아와 다시 만들 때는 "
     "확정한 아이를 건너뜁니다(모두 확정했으면 409 ALL_CONFIRMED).",
 )
 def generate(
-    session_id: str, teacher: CurrentTeacher, services: ServicesDependency, ask_missing_areas: bool = False,
-    prepare_journals: bool = False, manual_areas: bool = False, protect_text: bool = False,
+    session_id: str, teacher: CurrentTeacher, services: ServicesDependency,
+    prepare_journals: bool = False, protect_text: bool = False,
 ) -> JobResponse:
+    # 2026-12-07: a notice has nothing to do with the observation areas, so no area is asked for or required here.
+    # An old client may still send manual_areas or ask_missing_areas; an unknown query parameter is ignored.
     return job_response(services.pipeline.start_generate(
-        teacher.teacher_id, session_id, ask_missing_areas=ask_missing_areas, prepare_journals=prepare_journals,
-        manual_areas=manual_areas, protect_text=protect_text,
+        teacher.teacher_id, session_id, prepare_journals=prepare_journals, protect_text=protect_text,
     ))
 
 

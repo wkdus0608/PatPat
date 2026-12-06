@@ -2,7 +2,8 @@ from app.ai.types import AITask
 from tests.flow_helpers import V2, add_children, block_of, fill, get_session, open_session, running_env
 
 
-def test_area_review_asks_only_for_missing_areas_and_accepts_a_skip(tmp_path):
+# 2026-12-07 사용자 지시: 알림장은 관찰영역과 상관없다. 영역을 안 고른 입력도 알림장을 만들고, 서버는 영역을 묻거나 추천하지 않는다.
+def test_generate_never_asks_for_or_requires_areas(tmp_path):
     with running_env(tmp_path) as env:
         selected, missing, skipped = add_children(env, ["다온", "이든", "서윤"])
         session = open_session(env)
@@ -10,27 +11,19 @@ def test_area_review_asks_only_for_missing_areas_and_accepts_a_skip(tmp_path):
         fill(env, session, "다온", "낙엽을 모았어요.", ("자연탐구",))
         fill(env, session, "이든", "그림을 그렸어요.", ())
         fill(env, session, "서윤", "바깥에서 놀이했어요.", ())
-        response = env.client.post(f"{V2}/sessions/{sid}/generate?ask_missing_areas=true", headers=env.headers)
-        assert response.status_code == 202 and response.json()["result"]["phase"] == "asking"
-        flags = get_session(env, sid)["flags"]
-        assert [(flag["kind"], flag["child_ids"]) for flag in flags] == [("area", [missing]), ("area", [skipped])]
-        assert flags[0]["options"] == ["예술경험"]
-        assert len(env.app.state.ai_client.calls_for(AITask.AREAS)) == 2
-        response = env.client.post(f"{V2}/sessions/{sid}/answers", headers=env.headers, json={
-            "answers": [
-                {"flag_id": flags[0]["flag_id"], "areas": ["예술경험"]},
-                {"flag_id": flags[1]["flag_id"], "areas": []},
-            ],
-        })
-        assert response.status_code == 202 and response.json()["result"]["phase"] == "reviewing"
-        result = get_session(env, sid)
-        assert block_of(result, "다온")["areas"] == ["자연탐구"]
-        assert block_of(result, "이든")["areas"] == ["예술경험"]
-        assert block_of(result, "서윤")["areas"] == []
-        assert {item["child_id"] for item in result["notices"]} == {selected, missing, skipped}
+        # an old client may still send the removed switches; they change nothing
+        for query in ("", "?ask_missing_areas=true", "?manual_areas=true"):
+            if query:
+                env.client.post(f"{V2}/sessions/{sid}/reopen", headers=env.headers)
+            response = env.client.post(f"{V2}/sessions/{sid}/generate{query}", headers=env.headers)
+            assert response.status_code == 202 and response.json()["result"]["phase"] == "reviewing", query
+            result = get_session(env, sid)
+            assert result["flags"] == [] and {item["child_id"] for item in result["notices"]} == {selected, missing, skipped}
+            assert block_of(result, "다온")["areas"] == ["자연탐구"] and block_of(result, "이든")["areas"] == []
+            assert not env.app.state.ai_client.calls_for(AITask.AREAS)
 
 
-def test_manual_areas_accept_blanks_without_suggestions_and_keep_context_review(tmp_path):
+def test_blank_areas_are_accepted_without_suggestions_and_keep_context_review(tmp_path):
     with running_env(tmp_path) as env:
         selected, blank = add_children(env, ["다온", "이든"])
         session = open_session(env)
@@ -38,7 +31,7 @@ def test_manual_areas_accept_blanks_without_suggestions_and_keep_context_review(
         fill(env, session, None, "오전 10시에 유희실에서 블록을 쌓았어요.", (), place="유희실")
         fill(env, session, "다온", "나무 블록을 여러 개 쌓았어요.", ("자연탐구",))
         fill(env, session, "이든", "블록을 나란히 두었어요.", ())
-        response = env.client.post(f"{V2}/sessions/{sid}/generate?manual_areas=true&prepare_journals=true", headers=env.headers)
+        response = env.client.post(f"{V2}/sessions/{sid}/generate?prepare_journals=true", headers=env.headers)
         assert response.status_code == 202 and response.json()["result"]["phase"] == "asking"
         flags = get_session(env, sid)["flags"]
         assert [(flag["kind"], flag["options"]) for flag in flags] == [("time_text", ["오전 10시"])]

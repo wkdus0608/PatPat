@@ -528,9 +528,6 @@ def test_generate_checks_the_input_first(tmp_path):
         assert empty.status_code == 422 and empty.json()["error"]["code"] == "NOTHING_TO_WRITE"
         env.client.patch(f"{V2}/sessions/{sid}/blocks/{block_of(session, '다온')['block_id']}",
                          headers=env.headers, json={"text": "다온이는 낙엽을 모았어요."})
-        no_area = env.client.post(f"{V2}/sessions/{sid}/generate", headers=env.headers)
-        assert no_area.status_code == 422 and no_area.json()["error"]["code"] == "AREAS_REQUIRED"
-        assert no_area.json()["error"]["details"]["block_ids"] == [block_of(session, "다온")["block_id"]]
         for name in NAMES:
             set_absent(env, session, name)
         none_present = env.client.post(f"{V2}/sessions/{sid}/generate", headers=env.headers)

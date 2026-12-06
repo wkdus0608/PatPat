@@ -1,6 +1,8 @@
 """Per-request trace log (logs/trace.jsonl): one line per AI request, without names or secrets (fictional data only)."""
 import json
 
+from app.ai import prompts
+from app.ai.prompts import ChildCtx, ClassCtx
 from app.ai.types import AITask, AIUnavailable
 from app.core.trace import pseudonym
 from tests.flow_helpers import V2, block_of, fill, get_session
@@ -66,15 +68,17 @@ def test_a_failed_job_records_the_error_code(tmp_path):
 def test_an_ai_call_outside_a_job_gets_its_own_line(tmp_path):
     trace_path = tmp_path / "trace.jsonl"
     with running_env(tmp_path, trace_path=str(trace_path)) as env:
-        _, session = class_of_five(env)
-        fill(env, session, "다온", "다온이는 블록을 높이 쌓았어요.", ())
-        block = block_of(get_session(env, session["session_id"]), "다온")
-        response = env.client.post(f"{V2}/sessions/{session['session_id']}/blocks/{block['block_id']}/suggest-areas",
-                                   headers=env.headers)
-        assert response.status_code == 200, response.text
+        ids, session = class_of_five(env)
+        # 2026-12-07: the area suggestion that stood here is gone; a lone call through the gateway behaves the same way
+        services = env.app.state.services
+        request = prompts.build_area_journal(
+            services.rules, cls=ClassCtx("만 2세", "2세"), child=ChildCtx(ids["다온"], "다온", age_months=30), area="신체운동·건강",
+            observed_date="2026-11-06", memo="다온이는 블록을 높이 쌓았어요.",
+        )
+        services.ai.call(request, teacher_id=env.teacher_id, session_id=session["session_id"])
 
     (line,) = read_trace(trace_path)
-    assert line["kind"] == "areas" and [step["task"] for step in line["steps"]] == ["areas"]
+    assert line["kind"] == "area_journal" and [step["task"] for step in line["steps"]] == ["area_journal"]
     assert "블록을 높이 쌓았어요" in json.dumps(line["input"], ensure_ascii=False)
 
 

@@ -91,9 +91,3 @@ class SessionResponse(BaseModel):
     flags: list[FlagResponse]
     notices: list[NoticeSummary]
     job: JobSummary | None
-
-
-class AreaSuggestion(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    areas: list[AreaName]

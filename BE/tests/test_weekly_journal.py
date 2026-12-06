@@ -112,7 +112,7 @@ def test_notice_and_recording_capture_feed_week_without_automatic_diary(tmp_path
         day = open_session(env, "2026-11-04")
         fill(env, day, "가상아동가", "그림책을 펴고 등장한 동물의 이름을 말했어요.", (), place="교실", time_text="오전")
         sid = day["session_id"]
-        result = post(env, f"{V2}/sessions/{sid}/generate?manual_areas=true")
+        result = post(env, f"{V2}/sessions/{sid}/generate")
         assert result["status"] == "completed", result
         notice, = get_session(env, sid)["notices"]
         assert client.get(journal, headers=headers).json()["items"] == []

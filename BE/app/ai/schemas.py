@@ -154,13 +154,6 @@ AREA_JOURNAL_SCHEMA = {
     "properties": {"content": _STR},
 }
 
-AREAS_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["areas"],
-    "properties": {"areas": {"type": "array", "items": {"type": "string", "enum": list(AREAS)}}},
-}
-
 
 def require_text(data: dict, key: str) -> str:
     value = data.get(key)
@@ -526,8 +519,3 @@ def parse_review(data: dict, valid_child_ids: set[str], *, allow_common: bool = 
     incident_ids = [child_id for child_id in map(_review_id, data.get("incident_child_ids") or []) if child_id in valid_child_ids]
     incident_ids = list(dict.fromkeys([*incident_ids, *asked_incident_ids]))
     return {"flags": flags[:MAX_FLAGS], "joint_events": events, "incident_child_ids": incident_ids}
-
-
-def parse_areas(data: dict) -> list[str]:
-    areas = [area for area in (data.get("areas") or []) if area in AREAS]
-    return list(dict.fromkeys(areas))

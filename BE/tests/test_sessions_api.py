@@ -121,37 +121,17 @@ def test_blocks_cannot_be_edited_while_the_ai_is_working(tmp_path):
                                 headers=env.headers, json={"text": "x"}).status_code == 200
 
 
-def test_area_suggestion_is_a_preview_and_needs_text(tmp_path):
+def test_the_area_suggestion_route_is_gone(tmp_path):
+    """2026-12-07 user: a notice has nothing to do with the observation areas, so nothing suggests them for an input block."""
     with running_env(tmp_path) as env:
         add_children(env, ["다온"])
         session = open_session(env)
         block = block_of(session, "다온")
-        url = f"{V2}/sessions/{session['session_id']}/blocks/{block['block_id']}/suggest-areas"
-        assert env.client.post(url, headers=env.headers).status_code == 422
-        env.client.patch(f"{V2}/sessions/{session['session_id']}/blocks/{block['block_id']}", headers=env.headers,
-                         json={"text": "낙엽을 모으며 친구와 이야기했어요."})
-        suggestion = env.client.post(url, headers=env.headers)
-        assert suggestion.status_code == 200, suggestion.text
-        assert set(suggestion.json()["areas"]) <= {"신체운동·건강", "의사소통", "사회관계", "예술경험", "자연탐구"}
-        assert suggestion.json()["areas"]  # the fake finds 낙엽, 이야기, 친구
-        assert get_session(env, session["session_id"])["blocks"][1]["areas"] == []  # nothing was saved
-
-
-def test_area_suggestion_never_sends_another_childs_name(tmp_path):
-    from app.ai.types import AITask
-
-    with running_env(tmp_path) as env:
-        add_children(env, ["다온", "하린"])
-        session = open_session(env)
-        url = f"{V2}/sessions/{session['session_id']}/blocks"
-        child, common = block_of(session, "다온"), block_of(session, None)
-        env.client.patch(f"{url}/{child['block_id']}", headers=env.headers, json={"text": "다온이는 하린이와 낙엽을 모았어요."})
-        env.client.patch(f"{url}/{common['block_id']}", headers=env.headers, json={"text": "다온이와 하린이가 함께 놀았어요."})
-        for block in (child, common):
-            assert env.client.post(f"{url}/{block['block_id']}/suggest-areas", headers=env.headers).status_code == 200
-        first, second = env.app.state.ai_client.calls_for(AITask.AREAS)
-        assert "하린" not in first.user_text and "다온" in first.user_text  # its own child's name is fine
-        assert "하린" not in second.user_text and "다온" not in second.user_text  # the shared note names nobody
+        url = f"{V2}/sessions/{session['session_id']}/blocks/{block['block_id']}"
+        env.client.patch(url, headers=env.headers, json={"text": "낙엽을 모으며 친구와 이야기했어요."})
+        assert env.client.post(f"{url}/suggest-areas", headers=env.headers).status_code in (404, 405)
+        assert env.app.state.ai_client.calls == []  # nothing was sent to the AI
+        assert get_session(env, session["session_id"])["blocks"][1]["areas"] == []
 
 
 def test_ai_features_answer_503_without_a_key_but_the_rest_still_works(tmp_path):
@@ -161,6 +141,6 @@ def test_ai_features_answer_503_without_a_key_but_the_rest_still_works(tmp_path)
         block = block_of(session, "다온")
         url = f"{V2}/sessions/{session['session_id']}"
         env.client.patch(f"{url}/blocks/{block['block_id']}", headers=env.headers, json={"text": "낙엽을 모았어요."})
-        response = env.client.post(f"{url}/blocks/{block['block_id']}/suggest-areas", headers=env.headers)
+        response = env.client.post(f"{url}/generate", headers=env.headers)
         assert response.status_code == 503 and response.json()["error"]["code"] == "AI_NOT_CONFIGURED"
         assert "sk-" not in response.text
