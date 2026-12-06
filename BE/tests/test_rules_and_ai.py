@@ -1,6 +1,7 @@
 """B2: rule loader, privacy masking, lint, prompts, fake and Claude clients, usage gateway."""
 import json
 import shutil
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +19,9 @@ from app.ai.types import (
 )
 from app.core.config import Settings
 from app.core.database import Database
-from app.rules.loader import RULE_FILES, RulesError, age_band_from_label, child_term, load_rules
+from app.rules.loader import (
+    AREA_JOURNAL_RULES, NOTICE_RULES, RULE_FILES, RulesError, age_band_from_label, child_term, load_rules,
+)
 
 RULES_PATH = Settings().rules_path
 
@@ -235,12 +238,14 @@ def test_notice_and_journal_tasks_each_share_one_system_block_with_their_own_rul
         prompts.build_area_journal(bundle, cls=CLS, child=child, area="자연탐구", observed_date="2026-12-04", memo="낙엽 놀이"),
     ]
     assert {request.task for request in requests} == set(AITask)
-    # 2026-12-04: the quarterly area journal is its own group (journal rules under a preface that lets the draft fill in)
+    # 2026-12-04: the quarterly area journal is its own group. 2026-12-07 (user): it reads its own rule files instead of the
+    # date-based journal's, and the recording extraction (part of the notice path) reads the notice rules, not every file.
     groups = {
         "notice": {AITask.REVIEW, AITask.COMMON, AITask.INDIVIDUAL, AITask.REVISE},
+        "recording": {AITask.RECORDING_OBSERVATIONS},
         "journal": {AITask.JOURNAL_COMMON, AITask.JOURNAL_INDIVIDUAL, AITask.WEEKLY_JOURNAL, AITask.JOURNAL_WORD_LAYOUT},
         "area_journal": {AITask.AREA_JOURNAL},
-        "all": {AITask.AREAS, AITask.RECORDING_OBSERVATIONS},
+        "all": {AITask.AREAS},
     }
     blocks = {}
     for name, tasks in groups.items():
@@ -256,8 +261,39 @@ def test_notice_and_journal_tasks_each_share_one_system_block_with_their_own_rul
     assert "notice/" not in blocks["journal"] and "common/questioning.md" not in blocks["journal"]
     assert "common/StandardCurriculum.md" in blocks["journal"] and "observation/examples.md" in blocks["journal"]
     assert bundle.text in blocks["all"]
-    # the area journal reads exactly the same rule files as the other journal calls
-    assert blocks["area_journal"].removeprefix(prompts.AREA_JOURNAL_PREFACE) == blocks["journal"].removeprefix(prompts.SYSTEM_PREFACE)
+    # 2026-12-07: the recording extraction reads exactly the notice rules (no curriculum, areas or observation files)
+    assert blocks["recording"].removeprefix(prompts.SYSTEM_PREFACE) == blocks["notice"].removeprefix(prompts.NOTICE_PREFACE)
+    assert blocks["recording"].removeprefix(prompts.SYSTEM_PREFACE).endswith(bundle.text_for(NOTICE_RULES))
+    # the area journal reads its own two observation files, not the date-based journal's old ones
+    area_rules = blocks["area_journal"].removeprefix(prompts.AREA_JOURNAL_PREFACE)
+    assert area_rules.endswith(bundle.text_for(AREA_JOURNAL_RULES))
+    assert "observation/area_guide.md" in area_rules and "observation/area_examples.md" in area_rules
+    assert "observation/guide.md" not in area_rules and "observation/examples.md" not in area_rules
+    assert "observation/area_" not in blocks["journal"] and "legacy/" not in bundle.text
+
+
+def test_notice_calls_say_nothing_about_areas(bundle):
+    """2026-12-07 user: areas are the journal's only. Even when a block carries an area, no notice call mentions one."""
+    child = ChildCtx("A", "다온", age_months=30)
+    block = BlockCtx("b1", "A", "낙엽 줍기", ("자연탐구", "신체운동·건강"))
+    common = BlockCtx("c1", None, "낙엽놀이", ("자연탐구",), place="공원", time_text="10:30")
+    notice_requests = [
+        prompts.build_review(bundle, cls=CLS, roster=[child], common=common, blocks=[block]),
+        prompts.build_review(bundle, cls=CLS, roster=[child], common=common, blocks=[block], omissions_only=True),
+        prompts.build_common(bundle, cls=CLS, common=common, all_names=["다온"], writing_examples=None),
+        prompts.build_individual(bundle, cls=CLS, child=child, block=block, common=common, common_paragraph="공통", other_names=[],
+                                 mode="normal", answers=[], joint_facts=[], recent_notices=[], writing_examples="내 글"),
+        prompts.build_revise(bundle, child=child, current_text="글", instruction="짧게", source_text="입력", other_names=[]),
+    ]
+    for request in notice_requests:
+        assert "영역" not in request.system_text, request.task
+        assert "영역" not in request.user_text, request.task
+        assert "자연탐구" not in request.user_text and "areas" not in request.payload, request.task
+    # the place and the time still reach the notice drafts
+    assert "장소: 공원" in notice_requests[2].user_text and "시간: 10:30" in notice_requests[2].user_text
+    # the journal drafts keep the areas
+    journal = prompts.build_journal_common(bundle, cls=CLS, text="공통", common=common)
+    assert "영역: 자연탐구" in journal.user_text
 
 
 def test_drafts_may_make_things_up_except_incidents_health_facts_and_other_names(bundle):
@@ -270,7 +306,19 @@ def test_drafts_may_make_things_up_except_incidents_health_facts_and_other_names
     guide = bundle.files["notice/guide.md"]
     assert "## 지어내지 않는 것" not in guide and "## 사실로만 쓰는 것" in guide
     assert "입력에 없는 관심은 지어내지 않는다" not in bundle.files["common/trend.md"]
-    assert "이 작업에는 지어냄 금지가 없다" in bundle.files["observation/guide.md"]
+    # 2026-12-07 user: where an old rule conflicts with the current one, the current one is right; the old text is
+    # unlinked, not deleted. The notice and area journal files no longer carry the old "only when the input says so" rules.
+    assert "입력에 영유아의 관심·행동이 있을 때만 쓴다" not in bundle.files["common/trend.md"]
+    assert "입력에 없으면 쓰지 않는다" not in bundle.files["common/questioning.md"]
+    assert "글에 시각이나 장소 이름을 지어 쓰지 않는다" not in bundle.files["common/questioning.md"]
+    area_guide = bundle.files["observation/area_guide.md"]
+    assert "이 작업에는 지어냄 금지가 없다" in area_guide
+    assert "입력에 근거가 있을 때만 쓴다" not in area_guide and "입력에 없는 사실을 더하지 않는다" not in area_guide
+    # the old sentences are kept, in the date-based journal's guide and in a file no AI call loads
+    assert "입력에 영유아의 관심·행동이 있을 때만 쓴다" in bundle.files["observation/guide.md"]
+    archive = (Path(RULES_PATH) / "legacy" / "old_rules.md").read_text(encoding="utf-8")
+    assert "입력에 없으면 쓰지 않는다" in archive and "글에 시각이나 장소 이름을 지어 쓰지 않는다" in archive
+    assert "legacy/old_rules.md" not in RULE_FILES
     # the dated journal and the recording extraction still write only from their sources
     assert "근거가 있을 때만 쓴다" in prompts.SYSTEM_PREFACE
 

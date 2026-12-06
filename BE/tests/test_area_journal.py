@@ -19,7 +19,7 @@ from app.core.database import Database
 from app.journal import area, word
 from app.journal.area import quarter_range
 from app.profile import store as profile_store
-from app.rules.loader import JOURNAL_RULES, NOTICE_RULES, load_rules
+from app.rules.loader import AREA_JOURNAL_RULES, JOURNAL_RULES, NOTICE_RULES, RULE_FILES, load_rules
 from tests.flow_helpers import V2, add_children, running_env
 
 CONTENT = (
@@ -88,19 +88,29 @@ def test_prompt_asks_for_one_connected_paragraph_in_order_from_the_childs_own_ag
     assert request.payload["age_months"] == 34 and request.payload["band"] == "2세"
 
 
-def test_area_journal_runs_on_the_journal_rules_under_its_own_preface(bundle):
+# 2026-12-07 사용자 지시: 옛 규칙과 현재 규칙이 충돌하면 현재 규칙이 맞고, 옛 규칙은 지우지 않고 연결만 푼다. 분기 영역 관찰일지는
+# 날짜별·주간 관찰일지의 옛 규칙(observation/guide.md, examples.md)을 덧씌우지 않고 자기 규칙 파일 둘만 받는다.
+def test_area_journal_runs_on_its_own_rules_under_its_own_preface(bundle):
     request = prompts.build_area_journal(bundle, cls=ClassCtx("만 2세", "2세"), child=ChildCtx("A", "다온", age_months=26),
                                          area="자연탐구", observed_date="2026-12-04", memo="낙엽 놀이")
-    assert request.system_text == prompts.AREA_JOURNAL_PREFACE + "\n\n" + bundle.text_for(JOURNAL_RULES)
+    assert request.system_text == prompts.AREA_JOURNAL_PREFACE + "\n\n" + bundle.text_for(AREA_JOURNAL_RULES)
+    assert request.system_text != prompts.AREA_JOURNAL_PREFACE + "\n\n" + bundle.text_for(JOURNAL_RULES)
     assert "발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원" in request.system_text
     assert "관찰일지 한 건은 한 단락이다" in request.system_text
     assert "notice/guide.md" not in request.system_text and bundle.text_for(NOTICE_RULES) not in request.system_text
-    guide = bundle.files["observation/guide.md"]
-    assert "## 분기 영역 관찰일지" in guide and "약 400자(330~480자)" in guide and "한 건은 한 단락이다" in guide
-    example = bundle.files["observation/examples.md"]
+    guide = bundle.files["observation/area_guide.md"]
+    assert "약 400자(330~480자)" in guide and "한 건은 한 단락이다" in guide
+    example = bundle.files["observation/area_examples.md"]
     assert "## 분기 영역 관찰일지 예시" in example and "- 발달 수준:" not in example
-    # nothing of the older journal guide was removed
-    assert "실제 교사 예시(공백 포함 190~286자)처럼" in guide and "## 주간 자동 생성" in guide
+    # the date-based journal's files and their old "only when the input says so" rules are not linked to this call
+    assert "observation/guide.md" not in request.system_text and "observation/examples.md" not in request.system_text
+    assert "입력에 근거가 있을 때만 쓴다" not in request.system_text
+    assert "입력에 없는 사실을 더하지 않는다" not in request.system_text
+    # no clause is deleted: the old guide keeps its own text, minus the quarterly section that moved
+    old_guide = bundle.files["observation/guide.md"]
+    assert "실제 교사 예시(공백 포함 190~286자)처럼" in old_guide and "## 주간 자동 생성" in old_guide
+    assert "## 분기 영역 관찰일지" not in old_guide and "이 작업에는 지어냄 금지가 없다" not in old_guide
+    assert "observation/area_guide.md" in RULE_FILES and "observation/area_guide.md" not in JOURNAL_RULES
 
 
 # --- 초안·저장 -----------------------------------------------------------------------------------------------------

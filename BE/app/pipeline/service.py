@@ -19,7 +19,7 @@ from app.ai import observations, prompts, schemas
 from app.ai.omissions import find_omissions, has_recorded_alternative
 from app.ai.anthropic_client import NotConfiguredAIClient
 from app.ai.gateway import AIGateway
-from app.ai.lint import drop_unconfirmed_time_prefix, keep_example_emoticons, lint_notice, remove_unsourced_links
+from app.ai.lint import keep_example_emoticons, lint_notice, remove_unsourced_links
 from app.ai.privacy import mask_names, named_in, output_names
 from app.ai.prompts import BlockCtx, ChildCtx, ClassCtx
 from app.ai.text_privacy import is_protected, refer_by_name
@@ -597,11 +597,8 @@ class PipelineService:
             incident=inputs["incident"], unresolved_side=inputs["unresolved_side"],
             source=source, subject=f"⟦C:{child.child_id}⟧" if ctx.protect_text else child.name,
         )
-        text = drop_unconfirmed_time_prefix(
-            text, source=source, child_name=child.name,
-            # a time copied from the common block is the common activity's, not this child's (R9)
-            confirmed_time=None if "time_text" in inputs["block"].inherited_meta else inputs["block"].time_text,
-        )
+        # 2026-12-07: the old filter that cut a time prefix the input did not confirm is unlinked here. Since 12/05 a place
+        # or time may be filled in, and the prompt already says a time copied from the common block is not this child's (R9).
         return mask_names(text, output_names(ctx.other_names(child.child_id), request.user_text))
 
     @staticmethod

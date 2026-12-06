@@ -19,6 +19,8 @@ RULE_FILES: tuple[str, ...] = (
     "notice/default_tone.md",
     "observation/guide.md",
     "observation/examples.md",
+    "observation/area_guide.md",
+    "observation/area_examples.md",
 )
 
 # R22 (user decision): a notice tells parents what happened that day and has nothing to do with the curriculum;
@@ -31,12 +33,23 @@ NOTICE_RULES: tuple[str, ...] = (
     "notice/incident.md",
     "notice/default_tone.md",
 )
+# The date-based record and the weekly journal keep the old observation rules (observation/guide.md, examples.md).
 JOURNAL_RULES: tuple[str, ...] = (
     "common/trend.md",
     "common/StandardCurriculum.md",
     "common/sensitive.md",
     "observation/guide.md",
     "observation/examples.md",
+)
+# 2026-12-07 (user): where an old rule and the current rule conflict, the current one is right; the old text is kept but
+# unlinked. The quarterly area journal and the notice therefore stop sharing the old observation rules: the area journal
+# has its own two files, and the notice never gets the curriculum, the areas or the observation files.
+AREA_JOURNAL_RULES: tuple[str, ...] = (
+    "common/trend.md",
+    "common/StandardCurriculum.md",
+    "common/sensitive.md",
+    "observation/area_guide.md",
+    "observation/area_examples.md",
 )
 
 

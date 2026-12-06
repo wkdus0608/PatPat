@@ -11,7 +11,9 @@ from dataclasses import dataclass, replace
 from app.ai import schemas
 from app.ai.privacy import mask_names
 from app.ai.types import AIRequest, AITask
-from app.rules.loader import AREAS, JOURNAL_RULES, NOTICE_RULES, RulesBundle, age_band_from_months, child_term
+from app.rules.loader import (
+    AREA_JOURNAL_RULES, AREAS, JOURNAL_RULES, NOTICE_RULES, RulesBundle, age_band_from_months, child_term,
+)
 
 SYSTEM_PREFACE = """당신은 어린이집 보육교사가 알림장과 관찰일지를 쓰도록 돕는 도구다.
 
@@ -42,7 +44,7 @@ NOTICE_PREFACE = """당신은 어린이집 보육교사가 보호자에게 보�
 # and the ban on making things up is gone except for incidents, health or care facts and other children's names.
 AREA_JOURNAL_PREFACE = """당신은 어린이집 보육교사가 분기마다 쓰는 영역별 관찰일지 초안을 쓰도록 돕는 도구다. 교사는 초안을 받아 고쳐서 제출한다.
 
-- 아래 '규칙 파일'을 모두 따른다. 규칙끼리 충돌하면 민감표현 규칙이 먼저이고, 그다음 관찰일지 작성 가이드의 '분기 영역 관찰일지' 절이 같은 가이드의 다른 절보다 먼저다.
+- 아래 '규칙 파일'을 모두 따른다. 규칙끼리 충돌하면 민감표현 규칙이 먼저다.
 - 관찰일지 한 건은 한 단락이다. 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원이 이 순서로 들어가고, 모든 문장이 앞 문장을 받아 이어진다. 제목·번호·줄바꿈으로 나누지 않는다.
 - 발달 수준은 아이 개월 수와 표준보육과정에서 그 연령 구간·영역의 내용으로 추정해 쓴다. 진단하거나 또래·평균과 견주어 평가하지 않는다.
 - 교사의 메모는 뼈대다. 메모의 사실은 빠짐없이 살리고, 메모에 없는 지원과 반응은 그 개월 수 아이와 그 활동에 맞게 그럴듯하게 지어 채운다. 앞으로의 지원은 반응에 이어지게 제안한다. 메모와 반대되는 내용이나 메모의 사실을 바꾸는 내용은 쓰지 않는다.
@@ -105,11 +107,16 @@ _JOURNAL_TASKS = frozenset({AITask.JOURNAL_COMMON, AITask.JOURNAL_INDIVIDUAL, AI
 
 def system_text(bundle: RulesBundle, task: AITask | None = None) -> str:
     """R22: notice calls get no curriculum or journal rules, journal calls no notice or questioning rules.
-    Other tasks (area suggestion, recording extraction) keep every file. Each group's block is fixed, so it caches."""
+    2026-12-07 (user): areas belong to the journal only, and an old rule that conflicts with the current one is unlinked:
+    the notice calls and the recording extraction get no curriculum, area or observation files, and the quarterly area
+    journal gets its own files instead of the date-based journal's old rules. The area suggestion keeps every file.
+    Each group's block is fixed, so it caches."""
     if task in _NOTICE_TASKS:
         return NOTICE_PREFACE + "\n\n" + bundle.text_for(NOTICE_RULES)
-    if task is AITask.AREA_JOURNAL:  # 2026-12-04: the same journal rules under a preface that lets the draft fill in
-        return AREA_JOURNAL_PREFACE + "\n\n" + bundle.text_for(JOURNAL_RULES)
+    if task is AITask.RECORDING_OBSERVATIONS:  # quotes the transcript word for word, so it keeps the strict preface
+        return SYSTEM_PREFACE + "\n\n" + bundle.text_for(NOTICE_RULES)
+    if task is AITask.AREA_JOURNAL:  # 2026-12-04: a preface that lets the draft fill in, with the area journal's own rules
+        return AREA_JOURNAL_PREFACE + "\n\n" + bundle.text_for(AREA_JOURNAL_RULES)
     if task in _JOURNAL_TASKS:
         return SYSTEM_PREFACE + "\n\n" + bundle.text_for(JOURNAL_RULES)
     return SYSTEM_PREFACE + "\n\n" + bundle.text
@@ -221,16 +228,19 @@ def individual_target(common_paragraph: str) -> int:
     return max(MIN_INDIVIDUAL_CHARS, round(rest / 10) * 10)
 
 
-def _meta(block: BlockCtx) -> str:
+def _meta(block: BlockCtx, *, with_areas: bool = True) -> str:
+    """The journal prompts show the areas; the notice prompts do not (2026-12-07: areas are the journal's only)."""
     place = block.place or "입력 없음"
     time_text = block.time_text or "입력 없음"
-    return f"영역: {', '.join(block.areas) or '선택 없음'}\n장소: {place}\n시간: {time_text}"
+    lines = [f"영역: {', '.join(block.areas) or '선택 없음'}"] if with_areas else []
+    lines += [f"장소: {place}", f"시간: {time_text}"]
+    return "\n".join(lines)
 
 
 def _notice_meta(block: BlockCtx, fallback: BlockCtx | None = None) -> str:
     """Notice prompts (cross-check, per-child draft): a value copied from the common block is shown as the common
     activity's, not as this child's (R9, EV-25)."""
-    lines = [f"영역: {', '.join(block.areas) or '선택 없음'}"]
+    lines: list[str] = []
     for key, label, topic in (("place", "장소", "장소는"), ("time_text", "시간", "시간은")):
         own = None if key in block.inherited_meta else getattr(block, key)
         common = getattr(block, key) if key in block.inherited_meta else (getattr(fallback, key) if fallback else None)
@@ -342,7 +352,7 @@ _FULL_REVIEW_LINES = [
     "[작업] 교차 검토",
     "교사가 오늘 적은 모든 입력 블록을 한 번에 읽고, 규칙 파일 '역질문 정책'에 따라 교사에게 확인해야 하는 것만 골라라.",
     "- 관찰이 아니라 알림장에 어떤 사실을 넣으라는 요청이 보이면 missing_fact로 실제로 본 내용을 묻는다. 요청한 행동 자체를 관찰 사실이나 joint_events에 담지 않는다.",
-    "- 활동명이나 단순 참여(예: 놀이기구에 탐)만 적혀 있고, 고른 관찰영역을 뒷받침할 구체적인 행동·말·반응이 없으면 missing_fact로 묻는다.",
+    "- 활동명이나 단순 참여(예: 놀이기구에 탐)만 적혀 있고, 구체적인 행동·말·반응이 없으면 missing_fact로 묻는다.",
     "- 같은 활동에 대한 공통·개별 입력을 함께 확인하고, 이미 관찰 근거가 충분하면 짧은 메모라도 묻지 않는다.",
     "- 아동이 이미 연결된 블록의 단순 전사 오기나 이미 확인한 대상은 다시 묻지 않는다. 활동의 연결, 누가 무엇을 했는지, 앞뒤 관계가 실제 사실을 바꾸는 경우에는 두 장면을 짚어 확인한다.",
     "- 사건사고의 당사자, 다친 부위·정도, 교사 조치가 전사 오기 때문에 불분명하고 다른 입력에서도 확인되지 않으면, 가장 중요한 사실을 missing_fact로 직접 확인한다.",
@@ -351,7 +361,6 @@ _FULL_REVIEW_LINES = [
     "- kind는 conflict, unresolved, missing_fact, ambiguous 중 하나다. 사건사고는 질문하지 않으므로 incident 종류를 쓰지 않는다.",
     "- child_ids에는 아래 명단의 child_id만 쓴다.",
     "- 반 공통 내용의 맥락을 보완하는 질문이라면 child_ids를 빈 배열로 둔다.",
-    "- 관찰영역은 이 검토에서 묻지 않는다.",
     # R29: the teacher could not tell whose question "이 아이가 …" was
     "- 질문에는 그 아이의 이름(아래 명단의 이름)을 쓴다. '이 아이', '그 아이', '아이'로 쓰지 않고 이름 뒤에 '아이'를 붙이지 않는다.",
     "- 질문은 한 문장이다. missing_fact에서 직접 입력으로 행동·말·반응을 물을 때는 options를 빈 배열로 두고 확인되지 않은 행동을 질문에 전제하지 않는다.",
@@ -372,7 +381,6 @@ _OMISSION_REVIEW_LINES = [
     "- 물을 것이 없으면 flags를 빈 배열로 둔다.",
     "- kind는 missing_fact다. 사건사고는 질문하지 않으므로 incident 종류를 쓰지 않는다.",
     "- child_ids에는 그 아이의 child_id 하나만 쓴다.",
-    "- 관찰영역은 이 검토에서 묻지 않는다.",
     # R29: the teacher could not tell whose question "이 아이가 …" was
     "- 질문에는 그 아이의 이름(아래 명단의 이름)을 쓴다. '이 아이', '그 아이', '아이'로 쓰지 않고 이름 뒤에 '아이'를 붙이지 않는다.",
     "- 질문은 한 문장이고 options는 빈 배열이다. 확인되지 않은 행동을 질문에 전제하지 않는다.",
@@ -415,16 +423,16 @@ def build_review(
         "",
     ]
     if common is not None and common.text.strip():
-        lines += ["[반 공통 블록]", _wrap(common.text), _meta(common), ""]
+        lines += ["[반 공통 블록]", _wrap(common.text), _meta(common, with_areas=False), ""]
     lines.append("[아이별 블록]")
     for block in blocks:
         if block.child_id in names and block.text.strip():
             lines += [f"- {block.child_id} ({names[block.child_id]})", _wrap(block.text), _notice_meta(block, common)]
     payload = {
         "roster": [{"child_id": child.child_id, "name": child.name} for child in roster],
-        "common": {"text": common.text, "areas": list(common.areas)} if common else None,
+        "common": {"text": common.text} if common else None,
         "blocks": [
-            {"child_id": block.child_id, "name": names.get(block.child_id, ""), "text": block.text, "areas": list(block.areas)}
+            {"child_id": block.child_id, "name": names.get(block.child_id, ""), "text": block.text}
             for block in blocks
             if block.child_id in names and block.text.strip()
         ],
@@ -499,13 +507,12 @@ def build_common(
         "",
         "[반 공통 블록]",
         _wrap(masked),
-        _meta(common),
+        _meta(common, with_areas=False),
     ]
     if shared_answers:
         lines += ["", "[교사가 확인한 반 공통 내용]"]
         lines += [_wrap(item["question"] + "\n" + item["answer"]) for item in shared_answers]
-    payload = {"text": masked, "areas": list(common.areas), "place": common.place, "time_text": common.time_text,
-               "ages": list(ages or [])}
+    payload = {"text": masked, "place": common.place, "time_text": common.time_text, "ages": list(ages or [])}
     return _request(AITask.COMMON, bundle, "\n".join(lines), schemas.TEXT_SCHEMA, payload)
 
 
@@ -623,7 +630,6 @@ def build_individual(
         "child_id": child.child_id,
         "name": child.name,
         "text": masked_text,
-        "areas": list(block.areas),
         "mode": mode,
         "incident": incident,
         "common_paragraph": common_paragraph,
@@ -788,7 +794,7 @@ def build_area_journal(
         [
             "[작업] 분기 영역 관찰일지 한 건",
             f"이 아이의 '{area}' 영역 관찰일지 한 건을 사무체(~함, ~음, ~임)의 한 단락으로 써서 content에 넣는다. "
-            "관찰일지 작성 가이드의 '분기 영역 관찰일지' 절을 따른다.",
+            "'분기 영역 관찰일지 가이드'를 따른다.",
             "- 단락에는 아래 네 내용이 이 순서로 들어가고, 모든 문장이 앞 문장을 받아 이어진다. "
             "네 내용을 제목·번호·줄바꿈으로 나누거나 서로 떨어진 문장 묶음으로 쓰지 않는다.",
             f"- 시작(발달 수준): 이 아이 개월 수에 해당하는 표준보육과정 구간({band})의 '{area}' 내용 가운데 "
