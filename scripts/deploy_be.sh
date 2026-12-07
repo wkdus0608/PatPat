@@ -4,7 +4,7 @@
 #   az vm run-command invoke -g PATPAT-DEMO-RG -n patpat-demo-india --command-id RunShellScript --scripts @scripts/deploy_be.sh
 # 하는 일: 잠금 → 현재 릴리스 확인 → GitHub에서 clone → DB 백업(/var/backups/patpat) → DB 사본으로 리허설 → app·rules 교체 → 재시작·확인, 실패하면 자동 복구.
 # 리허설의 마이그레이션·API 확인(015~019, 분기 관찰일지 한 단락 표, 아이 개월 수, area-journals·details 경로)은 배포 내용에 맞게 고친다.
-# 2026-12-07 배포: 3853958(알림장에서 영역 이야기 빼기, 옛 규칙 연결 풀기, 서버의 알림장용 영역 코드 지우기). 다음 배포의 previous는 3853958...다.
+# 2026-12-07 배포: 3853958(알림장에서 영역 이야기 빼기, 옛 규칙 연결 풀기, 서버의 알림장용 영역 코드 지우기), 이어서 dfc775a(장소·시간 확인 질문의 조사 고침 24ca812 포함). 다음 배포의 previous는 dfc775a...다.
 set -euo pipefail
 umask 077
 root=/opt/patpat
@@ -13,8 +13,8 @@ service=patpat.service
 owner=azureuser
 python_exe=$be/.venv/bin/python
 branch=ops/request-trace
-target=385395841a78c3bdcbcfe39c7843ab0a6441add9
-previous=0b9b1333c79073507c00ddc57b502440d5923f6f
+target=dfc775ac0ff33d0c31fb0cbad08ed2348388c1c4
+previous=385395841a78c3bdcbcfe39c7843ab0a6441add9
 short=${target:0:7}
 
 exec 9>"$root/.backend-deploy.lock"
@@ -101,6 +101,8 @@ assert "post" in paths["/children/{child_id}/area-journals/draft"] and "patch" i
 assert "/sessions/{session_id}/blocks/{block_id}/suggest-areas" not in paths, "the area suggestion route should be gone"
 from app.rules.loader import AREA_JOURNAL_RULES, NOTICE_RULES
 assert "observation/area_guide.md" in AREA_JOURNAL_RULES and not any("area" in name for name in NOTICE_RULES), NOTICE_RULES
+from app.pipeline.service import _topic
+assert _topic("장소") == "장소는" and _topic("시간") == "시간은", "place/time question particles"
 from app.ai import observations
 assert observations.FRIEND_LABELS == "friend_labels"
 print("Rehearsal on a copy of the live database completed")
