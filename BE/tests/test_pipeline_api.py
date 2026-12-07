@@ -768,3 +768,16 @@ def test_work_runs_in_the_background_when_not_inline(tmp_path):
         assert job["status"] == "completed", job
         assert get_session(env, session["session_id"])["status"] == "reviewing"
         assert len(get_session(env, session["session_id"])["notices"]) == 4
+
+
+# 2026-12-07 real-model check: "장소은" slipped into the place/time confirmation question; the particle follows the final consonant.
+def test_place_and_time_questions_use_the_right_topic_particle(tmp_path):
+    with running_env(tmp_path) as env:
+        add_children(env, ["다온"])
+        session = open_session(env)
+        fill(env, session, None, "오전 10시에 유희실에서 블록을 쌓았어요.", ())
+        fill(env, session, "다온", "블록을 쌓았어요.", ())
+        env.client.post(f"{V2}/sessions/{session['session_id']}/generate?prepare_journals=true", headers=env.headers)
+        questions = {flag["kind"]: flag["question"] for flag in get_session(env, session["session_id"])["flags"]}
+        assert questions["place"] == "반 공통 관찰의 장소는 ‘유희실’로 기록할까요?"
+        assert questions["time_text"] == "반 공통 관찰의 시간은 ‘오전 10시’로 기록할까요?"

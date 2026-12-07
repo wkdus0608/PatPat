@@ -37,6 +37,12 @@ logger = logging.getLogger(__name__)
 
 EMPTY_REVIEW = {"flags": [], "joint_events": [], "incident_child_ids": []}
 METADATA_LABELS = {"place": "장소", "time_text": "시간"}
+
+
+def _topic(word: str) -> str:
+    """The word with its topic particle (장소는, 시간은): 은 after a final consonant, 는 without one."""
+    last = ord(word[-1]) - 0xAC00
+    return word + ("은" if 0 <= last < 11172 and last % 28 else "는")
 THIN_INPUT_MAX_CHARS = 150  # 이 길이 이하의 개별 입력은 알림장에 쓸 사실이 부족하다고 본다(규칙 '역질문 정책').
 MAX_THIN_CHILDREN = 6  # 보충 질문을 받을 아이는 학급 전체에서 6명까지, 입력이 짧은 아이부터다.
 
@@ -440,7 +446,7 @@ class PipelineService:
                 label = METADATA_LABELS[key]
                 flags.append({
                     "kind": key, "child_ids": [] if child_id is None else [child_id],
-                    "question": f"{name} 관찰의 {label}은 ‘{value}’로 기록할까요?", "options": [value],
+                    "question": f"{name} 관찰의 {_topic(label)} ‘{value}’로 기록할까요?", "options": [value],
                 })
         return flags
 
