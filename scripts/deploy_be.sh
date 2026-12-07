@@ -4,7 +4,7 @@
 #   az vm run-command invoke -g PATPAT-DEMO-RG -n patpat-demo-india --command-id RunShellScript --scripts @scripts/deploy_be.sh
 # 하는 일: 잠금 → 현재 릴리스 확인 → GitHub에서 clone → DB 백업(/var/backups/patpat) → DB 사본으로 리허설 → app·rules 교체 → 재시작·확인, 실패하면 자동 복구.
 # 리허설의 마이그레이션·API 확인(015~019, 분기 관찰일지 한 단락 표, 아이 개월 수, area-journals·details 경로)은 배포 내용에 맞게 고친다.
-# 2026-12-07 배포: 3853958(알림장에서 영역 이야기 빼기, 옛 규칙 연결 풀기, 서버의 알림장용 영역 코드 지우기), 이어서 dfc775a(장소·시간 확인 질문의 조사 고침 24ca812 포함). 다음 배포의 previous는 dfc775a...다.
+# 2026-12-07 배포: 3853958(알림장에서 영역 이야기 빼기, 옛 규칙 연결 풀기, 서버의 알림장용 영역 코드 지우기), 이어서 dfc775a(장소·시간 확인 질문의 조사 고침 24ca812 포함). 같은 날 efd5119(분기 영역 관찰일지를 알림장에서 골라 쓰기). 다음 배포의 previous는 efd5119...다.
 set -euo pipefail
 umask 077
 root=/opt/patpat
@@ -13,15 +13,15 @@ service=patpat.service
 owner=azureuser
 python_exe=$be/.venv/bin/python
 branch=ops/request-trace
-target=dfc775ac0ff33d0c31fb0cbad08ed2348388c1c4
-previous=385395841a78c3bdcbcfe39c7843ab0a6441add9
+target=efd511964bea7853fd913c18628c81230c05d5ca
+previous=dfc775ac0ff33d0c31fb0cbad08ed2348388c1c4
 short=${target:0:7}
 
 exec 9>"$root/.backend-deploy.lock"
 flock -n 9
 
 check_api() {
-  curl -fsS --max-time 8 http://127.0.0.1:8000/api/v2/openapi.json | "$python_exe" -c 'import json,sys; p=json.load(sys.stdin)["paths"]; assert "post" in p["/children/{child_id}/journal/weekly/draft"]; assert "post" in p["/sessions/{session_id}/generate"]; assert "post" in p["/children/{child_id}/area-journals/draft"]; assert "patch" in p["/children/{child_id}/details"]'
+  curl -fsS --max-time 8 http://127.0.0.1:8000/api/v2/openapi.json | "$python_exe" -c 'import json,sys; p=json.load(sys.stdin)["paths"]; assert "post" in p["/children/{child_id}/journal/weekly/draft"]; assert "post" in p["/sessions/{session_id}/generate"]; assert "post" in p["/children/{child_id}/area-journals/draft"]; assert "post" in p["/children/{child_id}/area-journals/auto-draft"]; assert "patch" in p["/children/{child_id}/details"]'
 }
 
 current=$(cat "$root/.backend-release")
@@ -103,6 +103,12 @@ from app.rules.loader import AREA_JOURNAL_RULES, NOTICE_RULES
 assert "observation/area_guide.md" in AREA_JOURNAL_RULES and not any("area" in name for name in NOTICE_RULES), NOTICE_RULES
 from app.pipeline.service import _topic
 assert _topic("장소") == "장소는" and _topic("시간") == "시간은", "place/time question particles"
+assert "post" in paths["/children/{child_id}/area-journals/auto-draft"], "one-click area journal route"
+from app.ai.types import AITask
+from app.journal.area import split_notice
+assert AITask.AREA_JOURNAL_AUTO.value == "area_journal_auto"
+parts = split_notice("공통 글\n\n아이 글\n\n특이사항\n다친 일", "공통 글")
+assert parts["common"] == "공통 글" and parts["own"] == "아이 글" and parts["special"].startswith("특이사항"), parts
 from app.ai import observations
 assert observations.FRIEND_LABELS == "friend_labels"
 print("Rehearsal on a copy of the live database completed")

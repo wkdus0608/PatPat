@@ -4,11 +4,11 @@
 
 ## 지금 상태
 
-- 2026-12-07 사용자 지시(분기 영역 관찰일지를 '딸깍'으로: 영역 칸·관찰일·관찰 메모 입력을 없애고, 작성하기 한 번이면 알림장에서 안 쓴 영역에 맞는 내용을 골라 씀. 모든 아이를 카드로 나열, 쓴 영역 버튼은 비활성, 맨 아래 수동 작성). 커밋만 했고 **push·배포는 하지 않았다**(서버는 `dfc775a`, 웹은 `e48c5ab` 그대로).
+- 2026-12-07 사용자 지시(분기 영역 관찰일지를 '딸깍'으로: 영역 칸·관찰일·관찰 메모 입력을 없애고, 작성하기 한 번이면 알림장에서 안 쓴 영역에 맞는 내용을 골라 씀. 모든 아이를 카드로 나열, 쓴 영역 버튼은 비활성, 맨 아래 수동 작성). 같은 날 사용자 "응, 배포해"로 두 브랜치에 push하고 서버·웹에 배포했다.
   - `ed9437e`·`7054d03` 서버: `POST /api/v2/children/{child_id}/area-journals/auto-draft`(확정한 알림장만, 작업 종류 `area_journal_auto_draft`, 저장은 교사가), 아동별 `notice_count`, 알림장을 공통·이 아이·특이사항으로 나눠 전달(`journal.area.split_notice`). DB 마이그레이션은 없다.
   - `541b4db` 화면: 아이마다 카드(영역 버튼·작성하기·적은 일지), 초안은 카드 안에서 고친 뒤 저장, 맨 아래 '수동으로 작성하기'. 가짜 모델 미리보기에서 눌러 확인했다.
   - BE 564 통과, FE 322 통과(FE 타입검사 `tests/` 기존 오류는 그대로). 실제 모델 결과: `evals/samples/2026-12-07_영역관찰일지_알림장골라쓰기_생성결과.md`. 남은 한계는 채워진 장면·말, 사회관계에서 사건을 쓸지의 흔들림.
-  - 배포할 때: 새 화면은 새 서버가 필요하다. `ops/request-trace`를 먼저 push → `scripts/deploy_be.sh`의 target=새 HEAD·previous=`dfc775ac0ff33d0c31fb0cbad08ed2348388c1c4`, 리허설에 auto-draft 경로 확인 추가 → 서버 배포 → `main`을 빨리 감아 push(웹).
+  - 배포: `efd5119`를 `ops/request-trace`에 push → 서버 배포(리허설에 auto-draft 경로·`split_notice` 확인을 더함, 운영 DB 백업 `/var/backups/patpat/pre-efd5119.*`, 릴리스 `efd5119`·서비스 active·health ok·모델 설정 `claude-haiku-5-5`·effort `high` 그대로, 실제 openapi에 auto-draft와 `notice_count`) → `main`을 빨리 감아 push → Actions 성공, 실제 번들에 auto-draft 경로와 새 문구가 있고 로그인 화면에 콘솔 오류 없음. 로그인 뒤 화면은 사용자가 확인한다. **다음 배포의 previous는 `efd5119`다.**
 - 2026-12-07 사용자 지시("옛 규칙과 현재 규칙이 충돌되면 현재 규칙이 맞다. 옛 규칙은 삭제까진 말고 연결만 풀어. 알림장도 영역 관련 얘기는 전부 빼"):
   - 알림장에서 영역을 뺌: `notice/guide.md`의 '영역 반영' 절(시간·장소 문장은 구성 7로 옮김)과 예시의 '영역:' 표기, `common/questioning.md`의 영역 칩 문장, 알림장 검토·공통·개별 프롬프트의 '영역:' 줄과 '관찰영역' 문장, 프롬프트 payload의 areas. 알림장 호출의 system·user 글에 '영역'이 없다(`test_notice_calls_say_nothing_about_areas`).
   - 분기 영역 관찰일지는 날짜별·주간용 옛 규칙과 갈랐다. `observation/guide.md`의 '분기 영역 관찰일지' 절을 `observation/area_guide.md`로, 예시를 `area_examples.md`로 옮기고 `loader.AREA_JOURNAL_RULES`(트렌드·표준보육과정·민감표현·두 파일)를 보낸다. 덮어쓰기 문장('이 작업에는 지어냄 금지가 없다…를 적용하지 않는다')은 필요 없어졌다. 날짜별·주간은 `JOURNAL_RULES` 그대로다(AGENTS.md 규칙 2의 근거 없음 표시 유지).
