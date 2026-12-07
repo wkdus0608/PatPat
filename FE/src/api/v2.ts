@@ -52,6 +52,8 @@ export interface Job {
   error_code: string | null;
   result: (Partial<WeeklyJournalDraft> & {
     content?: string; failed?: { child_id: string; error_code: string }[]; age_months?: number | null;
+    // 2026-12-07 알림장에서 골라 쓴 영역 관찰일지 초안: 고른 영역·알림장 날짜·근거 문장(memo)·근거 알림장
+    area?: Area; observed_date?: string; memo?: string; source_notice_id?: string;
   }) | null;
 }
 
@@ -206,9 +208,12 @@ export interface AreaJournalChild {
   age_months: number | null;
   filled_areas: Area[];
   entries: AreaJournalEntry[];
+  notice_count: number; // 기간 안에 확정한 알림장 수(작성하기가 여기서 고른다)
 }
 export interface AreaJournalOverview { date_from: string; date_to: string; areas: Area[]; children: AreaJournalChild[] }
 export type AreaJournalDraftInput = Pick<AreaJournalInput, 'area' | 'observed_date' | 'memo'>;
+// 2026-12-07 사용자 요청: 영역·관찰일·메모를 입력하지 않는다. area는 비어 있는 영역 하나로 좁힐 때만 보낸다.
+export interface AreaJournalAutoDraftInput { range: { from: string; to: string }; area?: Area; excludeNoticeIds?: string[] }
 const AREA_JOURNAL_TEXT_FIELDS = ['memo', 'content'] as const;
 
 const id = encodeURIComponent;
@@ -417,6 +422,11 @@ export function createV2Api(baseUrl: string, token: string | null, unauthorized?
       send<AreaJournalOverview>('/area-journals' + journalQuery(range)),
     draftAreaJournal: async (childId: string, draft: AreaJournalDraftInput) =>
       send<Job>('/children/' + id(childId) + '/area-journals/draft' + privateQuery, 'POST', await protectAreaText(draft, childId)),
+    autoDraftAreaJournal: (childId: string, input: AreaJournalAutoDraftInput) =>
+      send<Job>('/children/' + id(childId) + '/area-journals/auto-draft' + privateQuery, 'POST', {
+        date_from: input.range.from, date_to: input.range.to, ...(input.area ? { area: input.area } : {}),
+        exclude_notice_ids: input.excludeNoticeIds ?? [],
+      }),
     createAreaJournal: async (childId: string, entry: AreaJournalInput) =>
       send<AreaJournalEntry>('/children/' + id(childId) + '/area-journals', 'POST', await protectAreaText(entry, childId)),
     saveAreaJournal: async (entry: Pick<AreaJournalEntry, 'entry_id' | 'child_id' | 'version'>, edit: Partial<AreaJournalInput>) =>

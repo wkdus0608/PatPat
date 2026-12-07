@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createV2Api, type AreaJournalChild, type AreaJournalEntry } from '../src/api/v2';
 import {
-  AREA_JOURNAL_FLOW, ageHint, ageLabel, changedFields, defaultObservedDate, emptyForm, formOf, hasContent, isDirty, latestEntry,
-  progressText,
+  AREA_JOURNAL_FLOW, ageHint, ageLabel, autoBlockedReason, autoDraftOf, autoHint, changedFields, defaultObservedDate, emptyForm,
+  firstEmptyArea, formOf, hasContent, isDirty, latestEntry, progressText, remainingAreas, shortDate, snippet, writtenEntries,
 } from '../src/writing/areaJournal';
+import { OBSERVATION_AREAS } from '../src/api/v2';
 import { quarterLabel, quarterRange, shiftQuarter } from '../src/writing/journalRange';
 
 const first = '2f4c6a01-5431-46cb-9ada-a81a2dc151c1';
@@ -64,7 +65,7 @@ test('an entry is one paragraph, saved only when it is written, and an edit send
 
 test('an area opens its latest entry of the period, and the class progress counts filled areas', () => {
   const child: AreaJournalChild = {
-    child_id: first, name: '가상하린', age_months: 26, filled_areas: ['신체운동·건강'],
+    child_id: first, name: '가상하린', age_months: 26, filled_areas: ['신체운동·건강'], notice_count: 3,
     entries: [entry({ entry_id: 'old', observed_date: '2026-10-02' }), entry({ entry_id: 'new', observed_date: '2026-11-20' })],
   };
   assert.equal(latestEntry(child, '신체운동·건강')?.entry_id, 'new');
@@ -124,4 +125,88 @@ test('the overview, text and delete calls use the period and the entry id', asyn
     `GET https://patpat.example/api/v2/children/${first}/area-journals/export?from=2026-10-01&to=2026-12-31`,
     'DELETE https://patpat.example/api/v2/area-journals/E1',
   ]);
+});
+
+
+// --- 알림장에서 골라 쓰기(2026-12-07 사용자 요청) -----------------------------------------------------------------------
+// 영역·관찰일·메모를 고르지 않고 '관찰일지 작성하기' 한 번으로 확정한 알림장에서 AI가 골라 쓴다. 쓴 영역은 막히고, 영역을 누르면 좁힌다.
+function childOf(change: Partial<AreaJournalChild> = {}): AreaJournalChild {
+  return { child_id: first, name: '가상하린', age_months: 26, filled_areas: [], entries: [], notice_count: 4, ...change };
+}
+
+test('written areas are shut and the rest are what is left to write, in the order of the five areas', () => {
+  const child = childOf({ filled_areas: ['사회관계', '의사소통'] });
+  assert.deepEqual(remainingAreas(child, OBSERVATION_AREAS), ['신체운동·건강', '예술경험', '자연탐구']);
+  assert.deepEqual(remainingAreas(childOf(), OBSERVATION_AREAS), [...OBSERVATION_AREAS]);
+  assert.deepEqual(remainingAreas(childOf({ filled_areas: [...OBSERVATION_AREAS] }), OBSERVATION_AREAS), []);
+  assert.equal(firstEmptyArea(child, OBSERVATION_AREAS), '신체운동·건강');
+  assert.equal(firstEmptyArea(childOf({ filled_areas: [...OBSERVATION_AREAS] }), OBSERVATION_AREAS), '신체운동·건강');
+});
+
+test('written entries are listed by area, then by date, with a short one-line preview', () => {
+  const child = childOf({ entries: [
+    entry({ entry_id: 'c', area: '예술경험', observed_date: '2026-10-05' }),
+    entry({ entry_id: 'b', area: '신체운동·건강', observed_date: '2026-11-20' }),
+    entry({ entry_id: 'a', area: '신체운동·건강', observed_date: '2026-10-02' }),
+  ] });
+  assert.deepEqual(writtenEntries(child, OBSERVATION_AREAS).map(item => item.entry_id), ['a', 'b', 'c']);
+  assert.equal(shortDate('2026-11-04'), '11/04');
+  assert.equal(shortDate('11월 4일'), '11월 4일');
+  assert.equal(snippet('  두 손으로\n공을   굴려 보는 시기임.  '), '두 손으로 공을 굴려 보는 시기임.');
+  assert.equal(snippet('가'.repeat(80)), '가'.repeat(56) + '…');
+  assert.equal(snippet('가'.repeat(56)), '가'.repeat(56));
+});
+
+test('the write button explains itself when it cannot work, and says how the pick is made when it can', () => {
+  const all = [...OBSERVATION_AREAS];
+  assert.equal(autoBlockedReason(childOf(), all), null);
+  assert.equal(autoBlockedReason(childOf(), []), '5영역을 모두 채웠어요.');
+  assert.match(autoBlockedReason(childOf({ notice_count: 0 }), all) ?? '', /확정한 알림장이 없어요.*수동으로 작성/);
+  assert.equal(autoBlockedReason(childOf({ notice_count: 0 }), []), '5영역을 모두 채웠어요.');
+  // 영역을 누르지 않으면 AI가 알아서 고르므로 카드마다 안내를 되풀이하지 않고, 누른 영역만 알려 준다(조사가 필요 없는 '영역을'로 쓴다)
+  assert.equal(autoHint(null), null);
+  for (const area of OBSERVATION_AREAS) assert.equal(autoHint(area), `'${area}' 영역을 채울 내용을 골라 써요. 다시 누르면 선택이 풀려요.`);
+});
+
+test('an auto draft becomes a savable entry with the notice date and the evidence, and a half-empty result is refused', () => {
+  const draft = autoDraftOf({ area: '예술경험', observed_date: '2026-11-04', memo: '노란 나뭇잎을 붙였어요.', content: PARAGRAPH,
+    age_months: 25, source_notice_id: 'N1' });
+  assert.deepEqual(draft, {
+    form: { area: '예술경험', observed_date: '2026-11-04', memo: '노란 나뭇잎을 붙였어요.', content: PARAGRAPH },
+    sourceNoticeId: 'N1', ageMonths: 25,
+  });
+  assert.deepEqual(autoDraftOf({ area: '예술경험', observed_date: '2026-11-04', content: PARAGRAPH })?.form.memo, '');
+  assert.equal(autoDraftOf({ area: '예술경험', observed_date: '2026-11-04', content: '  ' }), null);
+  assert.equal(autoDraftOf({ observed_date: '2026-11-04', content: PARAGRAPH }), null);
+  assert.equal(autoDraftOf({ area: '예술경험', content: PARAGRAPH }), null);
+  assert.equal(autoDraftOf(null), null);
+});
+
+test('the auto draft call sends only the period and the narrowing area, and the names come back restored', async context => {
+  const sent: Array<{ url: string; method: string; body: string }> = [];
+  context.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    sent.push({ url, method: String(options.method ?? 'GET'), body: String(options.body ?? '') });
+    if (url.endsWith('/text-privacy')) return Response.json({ supported: true });
+    return Response.json({ job_id: 'J2', status: 'completed', error_code: null, result: {
+      area: '의사소통', observed_date: '2026-11-04', memo: token(first) + '이 "삽 줘"라고 말했어요.', content: token(first) + '이 말함.',
+      age_months: 25, source_notice_id: 'N2' } });
+  });
+  const api = createV2Api('https://patpat.example', 'fake', undefined, async () => roster);
+  const quarter = { from: '2026-10-01', to: '2026-12-31' };
+  const job = await api.autoDraftAreaJournal(first, { range: quarter, area: '의사소통', excludeNoticeIds: ['N1'] });
+  const call = sent.find(item => item.url.includes('/auto-draft'));
+  assert.ok(call);
+  assert.equal(call.method, 'POST');
+  assert.match(call.url, new RegExp(first + '/area-journals/auto-draft\\?protect_text=true$'));
+  assert.deepEqual(JSON.parse(call.body), {
+    date_from: '2026-10-01', date_to: '2026-12-31', area: '의사소통', exclude_notice_ids: ['N1'],
+  });
+  assert.equal(job.result?.memo, '가상하린이 "삽 줘"라고 말했어요.');
+  assert.equal(job.result?.content, '가상하린이 말함.');
+
+  sent.length = 0;
+  await api.autoDraftAreaJournal(second, { range: quarter });
+  assert.deepEqual(JSON.parse(sent.find(item => item.url.includes('/auto-draft'))!.body), {
+    date_from: '2026-10-01', date_to: '2026-12-31', exclude_notice_ids: [],
+  });
 });
