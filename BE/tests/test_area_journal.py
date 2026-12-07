@@ -20,7 +20,7 @@ from app.journal import area, word
 from app.journal.area import quarter_range
 from app.profile import store as profile_store
 from app.rules.loader import AREA_JOURNAL_RULES, JOURNAL_RULES, NOTICE_RULES, RULE_FILES, load_rules
-from tests.flow_helpers import V2, add_children, running_env
+from tests.flow_helpers import V2, add_children, fill, get_session, open_session, running_env
 
 CONTENT = (
     "걷기가 안정되고 두 손으로 공을 굴려 보는 시기임. 이에 교사는 가벼운 핀과 말랑한 공을 마련함. "
@@ -298,3 +298,196 @@ def test_draft_sends_aliases_only_and_keeps_peers_generic(tmp_path):
         sent = call.user_text + repr(call.payload)
         for value in (first, peer, "가상하린", "가상지우", "⟦C:"):
             assert value not in sent
+
+
+# --- 알림장에서 골라 쓰기 (2026-12-07 사용자 지시) ---------------------------------------------------------------------
+# 교사는 영역·관찰일·메모를 고르지 않는다. '관찰일지 작성하기' 한 번으로 AI가 확정한 알림장에서 아직 채우지 않은 영역을 채울
+# 내용을 하나 골라 그 영역에 맞게 쓴다. 영역을 고르면 그 영역으로 쓴다. 메모로 쓰는 길(draft)은 수동 작성으로 그대로 남는다.
+def _confirmed_notice(env, name, day, text, common="바깥놀이터에서 낙엽을 모았어요.", confirm=True):
+    session = open_session(env, day)
+    fill(env, session, None, common)
+    fill(env, session, name, text)
+    sid = session["session_id"]
+    assert env.client.post(f"{V2}/sessions/{sid}/generate", headers=env.headers).status_code == 202
+    row = next(item for item in get_session(env, sid)["notices"] if item["child_name"] == name)
+    notice = env.client.get(f"{V2}/notices/{row['notice_id']}", headers=env.headers).json()
+    if confirm:
+        response = env.client.post(f"{V2}/notices/{notice['notice_id']}/confirm", headers=env.headers,
+                                   json={"expected_version": notice["version"]})
+        assert response.status_code == 200, response.text
+    return notice
+
+
+def _auto(env, child_id, headers=None, params=None, **body):
+    return env.client.post(f"{V2}/children/{child_id}/area-journals/auto-draft", headers=headers or env.headers,
+                           params=params, json={**RANGE_BODY, **body})
+
+
+def _result(env, response):
+    assert response.status_code == 202, response.text
+    job = response.json()
+    assert job["status"] == "completed", job
+    return env.app.state.services.jobs.get(env.teacher_id, job["job_id"])["result"]
+
+
+RANGE_BODY = {"date_from": "2026-10-01", "date_to": "2026-12-31"}
+
+
+def test_auto_draft_writes_an_entry_from_a_confirmed_notice_with_nothing_filled_in(tmp_path, pinned_today):
+    with running_env(tmp_path) as env:
+        child_id, peer = add_children(env, ["가상하린", "가상지우"])
+        _set_age(env, child_id, 26)
+        older = _confirmed_notice(env, "가상하린", "2026-11-02", "노란 나뭇잎을 풀로 붙였어요.")
+        newer = _confirmed_notice(env, "가상하린", "2026-11-04", "모래에 물을 부어 산을 만들었어요.")
+        response = _auto(env, child_id)
+        assert response.json()["kind"] == "area_journal_auto_draft"
+        draft = _result(env, response)
+        assert set(draft) == {"area", "observed_date", "memo", "content", "age_months", "source_notice_id"}
+        # the model picked the newest notice and the first empty area; the date is the notice's own date
+        assert draft["area"] == "신체운동·건강" and draft["observed_date"] == "2026-11-04"
+        assert draft["source_notice_id"] == newer["notice_id"] and draft["age_months"] == 25  # 26 today, 25 on the notice date
+        assert draft["memo"] and draft["content"].strip() and "\n" not in draft["content"]
+        call, = env.app.state.ai_client.calls_for(AITask.AREA_JOURNAL_AUTO)
+        assert call.system_text == prompts.system_text(env.app.state.services.area_journal.rules, AITask.AREA_JOURNAL)
+        assert "[채울 영역] 신체운동·건강, 의사소통, 사회관계, 예술경험, 자연탐구" in call.user_text
+        assert "[이미 쓴 영역] 없음" in call.user_text
+        assert "[후보 1] 2026-11-04 알림장" in call.user_text and "[후보 2] 2026-11-02 알림장" in call.user_text
+        assert newer["text"].strip() in call.user_text and older["text"].strip() in call.user_text
+        assert "가상지우" not in call.user_text  # a peer's name never reaches the model
+        assert env.app.state.ai_client.calls_for(AITask.AREA_JOURNAL) == []
+        # the draft is not saved: the teacher reads and saves it
+        overview = env.client.get(f"{V2}/area-journals", headers=env.headers, params=RANGE).json()
+        assert overview["children"][0]["entries"] == [] and overview["children"][0]["notice_count"] == 2
+        assert overview["children"][1]["notice_count"] == 0  # the peer's notices of those days are not confirmed
+
+
+def test_auto_draft_skips_the_areas_already_written_and_can_be_narrowed_to_one(tmp_path, pinned_today):
+    with running_env(tmp_path) as env:
+        child_id, = add_children(env, ["가상하린"])
+        _confirmed_notice(env, "가상하린", "2026-11-02", "노란 나뭇잎을 풀로 붙였어요.")
+        for filled in ("신체운동·건강", "의사소통"):
+            assert _save(env, child_id, area_name=filled, observed_date="2026-11-02").status_code == 201
+        assert _result(env, _auto(env, child_id))["area"] == "사회관계"  # the first area still empty
+        call = env.app.state.ai_client.calls_for(AITask.AREA_JOURNAL_AUTO)[-1]
+        assert "[채울 영역] 사회관계, 예술경험, 자연탐구" in call.user_text
+        assert "[이미 쓴 영역] 신체운동·건강(2026-11-02), 의사소통(2026-11-02)" in call.user_text
+        assert "채울 영역 가운데 후보로 가장 잘 채울 수 있는 한 영역을 고른다" in call.user_text
+        # the teacher chose an empty area: only that one is allowed and the prompt says so
+        assert _result(env, _auto(env, child_id, area="자연탐구"))["area"] == "자연탐구"
+        chosen = env.app.state.ai_client.calls_for(AITask.AREA_JOURNAL_AUTO)[-1]
+        assert "[채울 영역] 자연탐구" in chosen.user_text and "교사가 영역을 '자연탐구'로 정했다" in chosen.user_text
+        filled = _auto(env, child_id, area="의사소통")
+        assert filled.status_code == 409 and filled.json()["error"]["code"] == "AREA_ALREADY_FILLED"
+        for rest in ("사회관계", "예술경험", "자연탐구"):
+            _save(env, child_id, area_name=rest, observed_date="2026-11-02")
+        full = _auto(env, child_id)
+        assert full.status_code == 409 and full.json()["error"]["code"] == "AREAS_ALL_FILLED"
+        assert len(env.app.state.ai_client.calls_for(AITask.AREA_JOURNAL_AUTO)) == 2
+
+
+def test_auto_draft_needs_a_confirmed_notice_in_the_period_and_can_avoid_one_already_shown(tmp_path):
+    with running_env(tmp_path) as env:
+        child_id, = add_children(env, ["가상하린"])
+        none = _auto(env, child_id)
+        assert none.status_code == 422 and none.json()["error"]["code"] == "NO_NOTICE_SOURCE"
+        _confirmed_notice(env, "가상하린", "2026-11-02", "나뭇잎을 붙였어요.", confirm=False)  # still being reviewed
+        assert _auto(env, child_id).json()["error"]["code"] == "NO_NOTICE_SOURCE"
+        first = _confirmed_notice(env, "가상하린", "2026-09-20", "지난 분기 알림장이에요.")
+        assert _auto(env, child_id).json()["error"]["code"] == "NO_NOTICE_SOURCE"  # outside the period
+        second = _confirmed_notice(env, "가상하린", "2026-11-04", "모래놀이를 했어요.")
+        third = _confirmed_notice(env, "가상하린", "2026-11-06", "리듬악기를 흔들었어요.")
+        assert _result(env, _auto(env, child_id))["source_notice_id"] == third["notice_id"]
+        again = _result(env, _auto(env, child_id, exclude_notice_ids=[third["notice_id"]]))
+        assert again["source_notice_id"] == second["notice_id"]
+        last = _auto(env, child_id, exclude_notice_ids=[third["notice_id"], second["notice_id"]])
+        assert last.status_code == 422 and last.json()["error"]["message"] == "골라 쓸 다른 알림장이 더 없어요."
+        assert first["notice_id"] not in {third["notice_id"], second["notice_id"]}
+        assert len(env.app.state.ai_client.calls_for(AITask.AREA_JOURNAL_AUTO)) == 2
+
+
+def test_auto_draft_is_only_for_the_teachers_own_children(tmp_path):
+    with running_env(tmp_path) as env:
+        child_id, = add_children(env, ["가상하린"])
+        _confirmed_notice(env, "가상하린", "2026-11-02", "나뭇잎을 붙였어요.")
+        assert _auto(env, child_id, headers=env.headers_b).status_code == 404
+        assert env.app.state.ai_client.calls_for(AITask.AREA_JOURNAL_AUTO) == []
+        invalid = env.client.post(f"{V2}/children/{child_id}/area-journals/auto-draft", headers=env.headers,
+                                  json={**RANGE_BODY, "area": "수학"})
+        assert invalid.status_code == 422
+        extra = env.client.post(f"{V2}/children/{child_id}/area-journals/auto-draft", headers=env.headers,
+                                json={**RANGE_BODY, "memo": "직접 쓴 메모"})
+        assert extra.status_code == 422  # nothing to fill in: no memo, no date, no free text
+
+
+@pytest.mark.parametrize("pick", [
+    {"source": 9, "area": "의사소통"},   # a notice that was not offered
+    {"source": 1, "area": "자연탐구"},   # an area that was not allowed
+])
+def test_a_pick_outside_what_was_offered_fails_so_the_teacher_can_try_again(tmp_path, pick):
+    def write(request):
+        return {"evidence": "나뭇잎을 붙였어요.", "content": "시기임.", **pick}
+
+    with running_env(tmp_path, ai_handlers={AITask.AREA_JOURNAL_AUTO: write}) as env:
+        child_id, = add_children(env, ["가상하린"])
+        _confirmed_notice(env, "가상하린", "2026-11-02", "나뭇잎을 붙였어요.")
+        job = _auto(env, child_id, area="의사소통").json()
+        assert job["status"] == "failed" and job["error_code"] == "AI_BAD_OUTPUT"
+
+
+def test_an_empty_auto_draft_fails_and_a_peers_name_is_masked(tmp_path):
+    def empty(request):
+        return {"source": 1, "area": "의사소통", "evidence": "나뭇잎을 붙였어요.", "content": " "}
+
+    def peer(request):
+        return {"source": 1, "area": "의사소통", "evidence": "가상지우와 나뭇잎을 붙였어요.",
+                "content": "가상지우에게 말을 건네며 나뭇잎을 붙이는 시기임."}
+
+    with running_env(tmp_path, ai_handlers={AITask.AREA_JOURNAL_AUTO: empty}) as env:
+        child_id, _peer = add_children(env, ["가상하린", "가상지우"])
+        _confirmed_notice(env, "가상하린", "2026-11-02", "나뭇잎을 붙였어요.")
+        assert _auto(env, child_id).json()["error_code"] == "AI_BAD_OUTPUT"
+        env.app.state.ai_client.handlers[AITask.AREA_JOURNAL_AUTO] = peer
+        draft = _result(env, _auto(env, child_id))
+        assert "가상지우" not in draft["content"] + draft["memo"] and "또래" in draft["content"]
+
+
+def test_auto_draft_sends_aliases_only_and_hands_back_the_name_token(tmp_path):
+    def write(request):
+        alias = request.payload["name"]
+        assert alias.startswith("C")
+        return {"source": 1, "area": "사회관계", "evidence": f"{alias}가 나뭇잎을 붙였어요.",
+                "content": f"또래 곁에서 {alias}가 나뭇잎을 붙여 보는 시기임."}
+
+    with running_env(tmp_path, ai_handlers={AITask.AREA_JOURNAL_AUTO: write}) as env:
+        first, peer = add_children(env, ["가상하린", "가상지우"])
+        _confirmed_notice(env, "가상하린", "2026-11-02", "가상하린이는 나뭇잎을 붙였어요. 가상지우와 함께했어요.")
+        draft = _result(env, _auto(env, first, params={"protect_text": "true"}))
+        assert f"⟦C:{first}⟧" in draft["content"] and f"⟦C:{first}⟧" in draft["memo"]
+        call, = env.app.state.ai_client.calls_for(AITask.AREA_JOURNAL_AUTO)
+        sent = call.user_text + repr(call.payload)
+        for value in (first, peer, "가상하린", "가상지우", "⟦C:"):
+            assert value not in sent
+
+
+def test_auto_draft_prompt_asks_for_the_pick_and_keeps_the_paragraph_rules(bundle):
+    child = ChildCtx("A", "다온", characteristics="말은 두 낱말 단계", age_months=34)
+    candidates = [
+        {"n": 1, "date": "2026-11-06", "incident": True, "text": "블록을 쌓다 다퉜어요."},
+        {"n": 2, "date": "2026-11-04", "incident": False, "text": "모래에 물을 부어 산을 만들었어요."},
+    ]
+    request = prompts.build_area_journal_auto(
+        bundle, cls=ClassCtx("영아반", "0-1세"), child=child, candidates=candidates, allowed=["의사소통", "자연탐구"],
+        written=[{"area": "신체운동·건강", "date": "2026-11-04"}])
+    text = request.user_text
+    assert request.task is AITask.AREA_JOURNAL_AUTO and request.schema is schemas.AREA_JOURNAL_AUTO_SCHEMA
+    assert request.system_text == prompts.AREA_JOURNAL_PREFACE + "\n\n" + bundle.text_for(AREA_JOURNAL_RULES)
+    assert schemas.AREA_JOURNAL_AUTO_SCHEMA["required"] == ["source", "area", "evidence", "content"]
+    assert "[채울 영역] 의사소통, 자연탐구" in text and "[이미 쓴 영역] 신체운동·건강(2026-11-04)" in text
+    assert "[후보 1] 2026-11-06 알림장 (사건사고 있음)" in text and "[후보 2] 2026-11-04 알림장\n" in text
+    assert "<입력>\n모래에 물을 부어 산을 만들었어요.\n</입력>" in text and "<입력>\n말은 두 낱말 단계\n</입력>" in text
+    assert "'사건사고 있음' 후보는 다른 후보로 채울 수 있으면 고르지 않는다" in text
+    assert "보호자에게 하는 말(하원 시 안내" in text and "다온" not in text
+    # the same paragraph rules as the memo-based draft, naming the notice (not a memo) as the source of the facts
+    assert "시작(발달 수준)" in text and "한 단락으로 써서 content에 넣는다" in text and "표준보육과정 구간(2세)의 고른 영역 내용" in text
+    assert "알림장에 있는 지원은 그대로 살리고" in text and "메모에 있는 지원" not in text
+    assert request.payload["allowed"] == ["의사소통", "자연탐구"] and request.payload["used_dates"] == ["2026-11-04"]

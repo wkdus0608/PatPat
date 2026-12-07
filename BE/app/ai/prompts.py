@@ -115,7 +115,7 @@ def system_text(bundle: RulesBundle, task: AITask | None = None) -> str:
         return NOTICE_PREFACE + "\n\n" + bundle.text_for(NOTICE_RULES)
     if task is AITask.RECORDING_OBSERVATIONS:  # quotes the transcript word for word, so it keeps the strict preface
         return SYSTEM_PREFACE + "\n\n" + bundle.text_for(NOTICE_RULES)
-    if task is AITask.AREA_JOURNAL:  # 2026-12-04: a preface that lets the draft fill in, with the area journal's own rules
+    if task in (AITask.AREA_JOURNAL, AITask.AREA_JOURNAL_AUTO):  # 2026-12-04: a preface that lets the draft fill in, with the area journal's own rules
         return AREA_JOURNAL_PREFACE + "\n\n" + bundle.text_for(AREA_JOURNAL_RULES)
     if task in _JOURNAL_TASKS:
         return SYSTEM_PREFACE + "\n\n" + bundle.text_for(JOURNAL_RULES)
@@ -783,36 +783,43 @@ def build_journal_individual(
 
 
 # --- quarterly area journal (2026-12-04) ---------------------------------------------------------------------
+def _area_paragraph_lines(cls: ClassCtx, area_text: str, source: str = "메모") -> list[str]:
+    """How one entry's paragraph is written (shared by the memo-based draft and the notice-based one)."""
+    band = cls.band or "알 수 없음"
+    return [
+        "- 단락에는 아래 네 내용이 이 순서로 들어가고, 모든 문장이 앞 문장을 받아 이어진다. "
+        "네 내용을 제목·번호·줄바꿈으로 나누거나 서로 떨어진 문장 묶음으로 쓰지 않는다.",
+        f"- 시작(발달 수준): 이 아이 개월 수에 해당하는 표준보육과정 구간({band})의 {area_text} 내용 가운데 "
+        "이 활동과 이어지는 것을 골라, 이 아이가 이 영역에서 보이는 발달 수준으로 단락을 연다. "
+        "진단하거나 또래·평균과 견주지 않는다.",
+        "- 이어서(교사의 지원): 그 발달 수준에 맞춰 교사가 마련한 놀잇감·환경, 건넨 말, 함께한 활동. "
+        f"{source}에 있는 지원은 그대로 살리고, 없으면 이 활동과 이 개월 수에 맞는 지원을 그럴듯하게 쓴다.",
+        "- 이어서(아이의 반응): 그 지원에 아이가 보인 행동·말·표정. "
+        f"{source}의 행동과 말은 빠짐없이 살리고, {source}에 없는 반응은 이 개월 수 아이가 실제로 할 수 있는 것으로 채운다.",
+        "- 마무리(앞으로의 지원): 그 반응을 바탕으로 교사가 앞으로 해 줄 지원으로 단락을 닫는다. '~하도록 지원할 계획임'처럼 쓴다.",
+        "- 내용이 넘어가는 곳은 '~하는 시기로', '이에', '그러자', '이러한 모습을 바탕으로'처럼 앞 내용을 받는 말로 잇고, "
+        "같은 이음말을 되풀이하지 않는다.",
+        f"- 약 {AREA_JOURNAL_TARGET_CHARS}자(330~480자)로 쓴다. 같은 행동이나 말을 되풀이하지 않는다. "
+        "영역 이름과 '발달 수준:' 같은 제목은 본문에 넣지 않는다.",
+        f"- 이름은 쓰지 않는다(문서 헤더에 있다). 주어는 생략하거나 \"{cls.term}\"로 쓰고, 한 건 안에서 섞지 않는다. "
+        "다른 아이는 \"또래\"로 쓴다.",
+        f"- {source}에 사건사고가 있으면 확인된 사실 그대로 쓰고, 부드럽게 바꾸거나 더하지 않는다.",
+        "- 아이 특성(좋아하는 것, 말하는 수준 등)은 지어 쓰는 장면을 그 아이답게 만드는 데 쓴다. 건강·알레르기·가정 사정 같은 특성은 쓰지 않는다.",
+    ]
+
+
 def build_area_journal(
     bundle: RulesBundle, *, cls: ClassCtx, child: ChildCtx, area: str, observed_date: str, memo: str,
 ) -> AIRequest:
     """One entry of one of the five areas, one paragraph: development level -> support -> reaction -> support to come."""
     cls = cls.for_child(child.age_months)
-    band = cls.band or "알 수 없음"
     traits = (child.characteristics or "").strip()
     user_text = "\n".join(
         [
             "[작업] 분기 영역 관찰일지 한 건",
             f"이 아이의 '{area}' 영역 관찰일지 한 건을 사무체(~함, ~음, ~임)의 한 단락으로 써서 content에 넣는다. "
             "'분기 영역 관찰일지 가이드'를 따른다.",
-            "- 단락에는 아래 네 내용이 이 순서로 들어가고, 모든 문장이 앞 문장을 받아 이어진다. "
-            "네 내용을 제목·번호·줄바꿈으로 나누거나 서로 떨어진 문장 묶음으로 쓰지 않는다.",
-            f"- 시작(발달 수준): 이 아이 개월 수에 해당하는 표준보육과정 구간({band})의 '{area}' 내용 가운데 "
-            "이 활동과 이어지는 것을 골라, 이 아이가 이 영역에서 보이는 발달 수준으로 단락을 연다. "
-            "진단하거나 또래·평균과 견주지 않는다.",
-            "- 이어서(교사의 지원): 그 발달 수준에 맞춰 교사가 마련한 놀잇감·환경, 건넨 말, 함께한 활동. "
-            "메모에 있는 지원은 그대로 살리고, 없으면 이 활동과 이 개월 수에 맞는 지원을 그럴듯하게 쓴다.",
-            "- 이어서(아이의 반응): 그 지원에 아이가 보인 행동·말·표정. 메모의 행동과 말은 빠짐없이 살리고, "
-            "메모에 없는 반응은 이 개월 수 아이가 실제로 할 수 있는 것으로 채운다.",
-            "- 마무리(앞으로의 지원): 그 반응을 바탕으로 교사가 앞으로 해 줄 지원으로 단락을 닫는다. '~하도록 지원할 계획임'처럼 쓴다.",
-            "- 내용이 넘어가는 곳은 '~하는 시기로', '이에', '그러자', '이러한 모습을 바탕으로'처럼 앞 내용을 받는 말로 잇고, "
-            "같은 이음말을 되풀이하지 않는다.",
-            f"- 약 {AREA_JOURNAL_TARGET_CHARS}자(330~480자)로 쓴다. 같은 행동이나 말을 되풀이하지 않는다. "
-            "영역 이름과 '발달 수준:' 같은 제목은 본문에 넣지 않는다.",
-            f"- 이름은 쓰지 않는다(문서 헤더에 있다). 주어는 생략하거나 \"{cls.term}\"로 쓰고, 한 건 안에서 섞지 않는다. "
-            "다른 아이는 \"또래\"로 쓴다.",
-            "- 메모에 사건사고가 있으면 확인된 사실 그대로 쓰고, 부드럽게 바꾸거나 더하지 않는다.",
-            "- 아이 특성(좋아하는 것, 말하는 수준 등)은 지어 쓰는 장면을 그 아이답게 만드는 데 쓴다. 건강·알레르기·가정 사정 같은 특성은 쓰지 않는다.",
+            *_area_paragraph_lines(cls, f"'{area}'"),
             "",
             _class_info(cls),
             f"- 이 아이 개월 수(관찰일 기준): {age_text(child.age_months)}",
@@ -827,3 +834,54 @@ def build_area_journal(
     payload = {"child_id": child.child_id, "name": child.name, "area": area, "observed_date": observed_date, "memo": memo,
                "age_months": child.age_months, "band": cls.band, "term": cls.term, "characteristics": traits or None}
     return _request(AITask.AREA_JOURNAL, bundle, user_text, schemas.AREA_JOURNAL_SCHEMA, payload)
+
+
+def build_area_journal_auto(
+    bundle: RulesBundle, *, cls: ClassCtx, child: ChildCtx, candidates: list[dict], allowed: list[str],
+    written: list[dict], fixed_area: str | None = None,
+) -> AIRequest:
+    """2026-12-07 (user): one click. From the child's confirmed notices the model picks the one that best fills one of the
+    areas still empty and writes that area's entry. `candidates` is [{n, date, text, incident}]; `written` is the areas
+    already filled, each with the date of the notice it came from (so another date is preferred)."""
+    cls = cls.for_child(child.age_months)
+    traits = (child.characteristics or "").strip()
+    chosen = (f"교사가 영역을 '{fixed_area}'로 정했다. 이 영역만 쓰고, 이 영역을 가장 잘 채울 후보를 고른다."
+              if fixed_area else "채울 영역 가운데 후보로 가장 잘 채울 수 있는 한 영역을 고른다.")
+    used_dates = sorted({item["date"] for item in written})
+    candidate_lines = []
+    for item in candidates:
+        mark = " (사건사고 있음)" if item["incident"] else ""
+        candidate_lines.extend((f"[후보 {item['n']}] {item['date']} 알림장{mark}", _wrap(item["text"])))
+    user_text = "\n".join(
+        [
+            "[작업] 분기 영역 관찰일지 한 건(알림장에서 골라 쓰기)",
+            "아래 [알림장 후보]는 교사가 확정한 이 아이의 알림장이다. 후보 가운데 한 내용을 골라, [채울 영역] 중 한 영역의 "
+            "관찰일지 한 건을 사무체(~함, ~음, ~임)의 한 단락으로 써서 content에 넣는다. '분기 영역 관찰일지 가이드'를 따른다.",
+            f"- 고르는 법: {chosen} 각 후보에서 이 아이가 한 활동(아이 개별 단락의 행동·말·반응)을 표준보육과정에서 "
+            "그 아이 개월 수 구간의 영역 '내용'과 견주어, 가장 자연스럽게 이어지는 한 가지를 고른다. 반 공통 단락만으로도 "
+            "고를 수 있지만 이 아이의 모습이 담긴 내용을 먼저 고른다.",
+            "- [채울 영역]에 없는 영역은 고르지 않는다. [이미 쓴 영역]은 채웠으니 다시 쓰지 않는다. 그 영역의 근거로 쓴 날짜의 "
+            "알림장은 다른 후보로 채울 수 없을 때만 고른다.",
+            "- '사건사고 있음' 후보는 다른 후보로 채울 수 있으면 고르지 않는다. 고르게 되면 가이드의 '사건사고' 절대로 "
+            "사실 그대로 쓴다. 알림장에 없는 사건사고와 건강·돌봄 사실은 쓰지 않는다.",
+            "- 알림장은 보호자에게 쓴 말투(~했어요)다. content는 관찰일지 사무체로 바꿔 쓰고, 보호자에게 하는 말(하원 시 안내, "
+            "집에서 살펴봐 달라는 부탁)은 옮기지 않는다.",
+            "- 출력: source는 고른 후보 번호, area는 고른 영역, evidence는 고른 후보에서 근거로 삼은 문장 1~3개를 "
+            "후보 글 그대로 옮겨 적은 것(줄바꿈 없이), content는 관찰일지 한 단락이다.",
+            "- 발달 수준은 아래 이 아이 개월 수 기준으로 쓴다.",
+            *_area_paragraph_lines(cls, "고른 영역", "알림장"),
+            "",
+            _class_info(cls),
+            f"- 이 아이 개월 수: {age_text(child.age_months)}",
+            "[채울 영역] " + ", ".join(allowed),
+            "[이미 쓴 영역] " + (", ".join(f"{item['area']}({item['date']})" for item in written) or "없음"),
+            "[아이 특성]",
+            _wrap(traits) if traits else "입력 없음",
+            "[알림장 후보]",
+            *candidate_lines,
+        ]
+    )
+    payload = {"child_id": child.child_id, "name": child.name, "age_months": child.age_months, "band": cls.band,
+               "term": cls.term, "characteristics": traits or None, "allowed": list(allowed), "fixed_area": fixed_area,
+               "written": written, "used_dates": used_dates, "candidates": candidates}
+    return _request(AITask.AREA_JOURNAL_AUTO, bundle, user_text, schemas.AREA_JOURNAL_AUTO_SCHEMA, payload)

@@ -39,6 +39,18 @@ class AreaJournalDraft(BaseModel):
     memo: str = Field(min_length=1, max_length=5000, description="교사가 적은 관찰 메모(뼈대). 활동 이름만 적어도 된다.")
 
 
+class AreaJournalAutoDraft(BaseModel):
+    """2026-12-07: nothing to fill in. `area` only narrows the pick to one still-empty area."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    date_from: date | None = Field(default=None, description="기간 시작일. 없으면 이번 분기 첫날")
+    date_to: date | None = Field(default=None, description="기간 종료일. 없으면 이번 분기 마지막 날")
+    area: AreaName | None = Field(default=None, description="영역을 정하면 그 영역으로, 없으면 AI가 비어 있는 영역 중에서 고른다.")
+    exclude_notice_ids: list[str] = Field(default_factory=list, max_length=50,
+                                          description="이미 보여 준 근거 알림장(다른 내용으로 다시 만들 때)")
+
+
 class AreaJournalCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -78,6 +90,7 @@ class AreaJournalChild(BaseModel):
     name: str
     age_months: int | None = Field(description="오늘 기준 개월 수")
     filled_areas: list[str] = Field(description="기간 안에 한 건 이상 쓴 영역(5영역 순서)")
+    notice_count: int = Field(description="기간 안에 확정한 알림장 수(관찰일지 작성하기가 여기서 고른다)")
     entries: list[AreaJournalEntry]
 
 
@@ -116,6 +129,23 @@ def draft(child_id: str, body: AreaJournalDraft, teacher: CurrentTeacher, servic
     return job_response(services.area_journal.draft(
         teacher.teacher_id, child_id, area=body.area, observed_date=body.observed_date, memo=body.memo,
         protect_text=protect_text,
+    ))
+
+
+@area_journal_router.post(
+    "/children/{child_id}/area-journals/auto-draft", status_code=202, response_model=JobResponse,
+    summary="영역 관찰일지 AI 초안(알림장에서 골라 쓰기)",
+    description="기간 안에 확정한 알림장 가운데 아직 채우지 않은 영역을 채울 내용을 AI가 하나 골라 그 영역에 맞게 한 단락(content)으로 씁니다. "
+                "영역·관찰일·메모를 보낼 필요가 없습니다. 결과는 작업의 result(area, observed_date, memo=근거 문장, content, age_months)입니다. "
+                "저장은 하지 않으니 교사가 고친 뒤 POST /children/{child_id}/area-journals로 저장합니다. "
+                "영역을 모두 채웠으면 AREAS_ALL_FILLED, 확정한 알림장이 없으면 NO_NOTICE_SOURCE입니다.",
+)
+def auto_draft(child_id: str, body: AreaJournalAutoDraft, teacher: CurrentTeacher, services: ServicesDependency,
+               protect_text: bool = False) -> JobResponse:
+    start, end = resolve_range(body.date_from, body.date_to)
+    return job_response(services.area_journal.auto_draft(
+        teacher.teacher_id, child_id, date_from=start, date_to=end, area=body.area,
+        exclude_notice_ids=body.exclude_notice_ids, protect_text=protect_text,
     ))
 
 

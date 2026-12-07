@@ -211,7 +211,7 @@ def test_json_schemas_close_every_object():
             for value in node:
                 walk(value)
     for schema in (schemas.REVIEW_SCHEMA, schemas.TEXT_SCHEMA, schemas.CONTENT_SCHEMA,
-                   schemas.RECORDING_OBSERVATIONS_SCHEMA, schemas.AREA_JOURNAL_SCHEMA):
+                   schemas.RECORDING_OBSERVATIONS_SCHEMA, schemas.AREA_JOURNAL_SCHEMA, schemas.AREA_JOURNAL_AUTO_SCHEMA):
         walk(schema)
 
 
@@ -235,6 +235,9 @@ def test_notice_and_journal_tasks_each_share_one_system_block_with_their_own_rul
         prompts.build_weekly_journal(bundle, child_id=child.child_id, sources=[]),
         prompts.build_journal_word_layout(bundle, layout=[{"text": "관찰내용:"}], instructions="관찰내용만 채워 주세요."),
         prompts.build_area_journal(bundle, cls=CLS, child=child, area="자연탐구", observed_date="2026-12-04", memo="낙엽 놀이"),
+        # 2026-12-07 (user): the area journal is also written from the confirmed notices in one click; it is the same group
+        prompts.build_area_journal_auto(bundle, cls=CLS, child=child, allowed=["자연탐구"], written=[],
+                                        candidates=[{"n": 1, "date": "2026-12-04", "incident": False, "text": "낙엽 놀이를 했어요."}]),
     ]
     # 2026-12-07: the area suggestion is gone; AITask.AREAS stays in the enum only because a test that is not ours names it
     assert {request.task for request in requests} == set(AITask) - {AITask.AREAS}
@@ -244,7 +247,7 @@ def test_notice_and_journal_tasks_each_share_one_system_block_with_their_own_rul
         "notice": {AITask.REVIEW, AITask.COMMON, AITask.INDIVIDUAL, AITask.REVISE},
         "recording": {AITask.RECORDING_OBSERVATIONS},
         "journal": {AITask.JOURNAL_COMMON, AITask.JOURNAL_INDIVIDUAL, AITask.WEEKLY_JOURNAL, AITask.JOURNAL_WORD_LAYOUT},
-        "area_journal": {AITask.AREA_JOURNAL},
+        "area_journal": {AITask.AREA_JOURNAL, AITask.AREA_JOURNAL_AUTO},
     }
     blocks = {}
     for name, tasks in groups.items():

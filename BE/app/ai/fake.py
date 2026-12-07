@@ -103,6 +103,20 @@ def _area_journal(request: AIRequest) -> dict:
     )}
 
 
+def _area_journal_auto(request: AIRequest) -> dict:
+    """Takes the first notice candidate and the first area it may fill; the evidence is that notice's first sentence."""
+    payload = request.payload
+    candidate = payload["candidates"][0]
+    area = payload["allowed"][0]
+    months = payload.get("age_months")
+    age = f"{months}개월" if months is not None else "개월 수 모름"
+    evidence = " ".join(candidate["text"].split()).split(". ")[0].strip()
+    return {"source": candidate["n"], "area": area, "evidence": evidence, "content": (
+        f"{MARK}{age} {payload['term']}로 {area} 영역의 모습을 보이는 시기임. 이에 교사가 알림장의 활동을 함께함. "
+        f"{evidence} 이러한 모습을 바탕으로 앞으로도 {area} 경험을 이어 가도록 지원할 계획임."
+    )}
+
+
 def _weekly_journal(request: AIRequest) -> dict:
     entries = []
     for source in request.payload["sources"]:
@@ -180,6 +194,7 @@ DEFAULT_HANDLERS: dict[AITask, Callable[[AIRequest], dict]] = {
     AITask.JOURNAL_INDIVIDUAL: _journal,
     AITask.WEEKLY_JOURNAL: _weekly_journal,
     AITask.AREA_JOURNAL: _area_journal,
+    AITask.AREA_JOURNAL_AUTO: _area_journal_auto,
     AITask.JOURNAL_WORD_LAYOUT: _journal_word_layout,
 }
 

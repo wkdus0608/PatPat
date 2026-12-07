@@ -4,6 +4,9 @@
 (아이 개월 수로 추정) → 교사의 지원 → 아이의 반응 → 앞으로의 지원이 문장마다 이어지는 한 단락이다(2026-12-05 사용자:
 네 칸으로 나누지 않는다). 교사가 메모를 적으면 AI가 단락 초안을 쓰고, 교사가 고쳐 저장한다. 분기는 달력 기준(1~3월, 4~6월,
 7~9월, 10~12월)이 기본이고 화면에서 기간을 바꿀 수 있다.
+
+2026-12-07 사용자 지시: 교사가 영역·관찰일·메모를 고르지 않는다. '관찰일지 작성하기'를 누르면 AI가 확정한 알림장에서
+아직 채우지 않은 영역을 채울 내용을 하나 골라 그 영역에 맞게 쓴다(영역을 고르면 그 영역으로). 메모로 쓰는 길은 수동 작성으로 남는다.
 """
 from datetime import date, timedelta
 
@@ -15,9 +18,13 @@ from app.ai.types import AIBadOutput
 from app.core.errors import ApiError
 from app.core.timeutil import age_months_on, new_id, now_iso, today_kst
 from app.journal import output, word
+from app.notices.store import CONFIRMED
 from app.rules.loader import AREAS, age_band_from_label
 
 EDITABLE = ("area", "observed_date", "memo", "content")
+# 2026-12-07 (user): the notice-based draft reads this many of the newest confirmed notices of the period, each cut here.
+NOTICE_CANDIDATES = 20
+NOTICE_CHARS = 1800
 
 
 def quarter_range(day: date) -> tuple[date, date]:
@@ -59,6 +66,25 @@ class AreaJournalStore:
         with self.database.connect() as connection:
             rows = connection.execute(sql + " ORDER BY observed_date, created_at", params).fetchall()
         return [dict(row) for row in rows]
+
+    def confirmed_notices(self, teacher_id: str, child_id: str, date_from: str, date_to: str, limit: int) -> list[dict]:
+        """The child's confirmed notices of the period, newest first: what the notice-based draft chooses from."""
+        with self.database.connect() as connection:
+            rows = connection.execute(
+                "SELECT notice_id, target_date, edited_text, incident FROM notices WHERE teacher_id=? AND child_id=? AND status=? "
+                "AND target_date BETWEEN ? AND ? AND TRIM(edited_text) <> '' ORDER BY target_date DESC, rowid DESC LIMIT ?",
+                (teacher_id, child_id, CONFIRMED, date_from, date_to, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def notice_counts(self, teacher_id: str, date_from: str, date_to: str) -> dict[str, int]:
+        with self.database.connect() as connection:
+            rows = connection.execute(
+                "SELECT child_id, COUNT(*) AS total FROM notices WHERE teacher_id=? AND status=? AND target_date BETWEEN ? AND ? "
+                "AND TRIM(edited_text) <> '' GROUP BY child_id",
+                (teacher_id, CONFIRMED, date_from, date_to),
+            ).fetchall()
+        return {row["child_id"]: row["total"] for row in rows}
 
     def get(self, teacher_id: str, entry_id: str) -> dict | None:
         with self.database.connect() as connection:
@@ -161,6 +187,59 @@ class AreaJournalService:
 
         return self.jobs.start(teacher_id, "area_journal_draft", child_id, write)
 
+    def auto_draft(self, teacher_id: str, child_id: str, *, date_from: date, date_to: date, area: str | None,
+                   exclude_notice_ids: list[str], protect_text: bool = False) -> dict:
+        """One click: the model picks a confirmed notice and an area still empty in the period and writes that entry."""
+        child = self.child(teacher_id, child_id)
+        entries = self.store.list(teacher_id, date_from.isoformat(), date_to.isoformat(), child_id)
+        remaining = [name for name in AREAS if not any(entry["area"] == name for entry in entries)]
+        if not remaining:
+            raise ApiError(status_code=409, code="AREAS_ALL_FILLED", message="이 기간에는 5영역을 모두 채웠어요.")
+        if area is not None and area not in remaining:
+            raise ApiError(status_code=409, code="AREA_ALREADY_FILLED", message=f"'{area}' 영역은 이미 채웠어요.")
+        notices = self.store.confirmed_notices(teacher_id, child_id, date_from.isoformat(), date_to.isoformat(), NOTICE_CANDIDATES)
+        left = [notice for notice in notices if notice["notice_id"] not in set(exclude_notice_ids)]
+        if not left:
+            message = ("골라 쓸 다른 알림장이 더 없어요." if notices
+                       else "이 기간에 확정한 알림장이 없어요. 알림장을 확정하면 거기서 골라 쓰고, 아니면 수동으로 작성할 수 있어요.")
+            raise ApiError(status_code=422, code="NO_NOTICE_SOURCE", message=message)
+        if isinstance(self.ai.client, NotConfiguredAIClient):
+            raise ApiError(status_code=503, code="AI_NOT_CONFIGURED", message="AI 연결을 확인하거나 관찰일지를 직접 작성해 주세요.")
+        room = self._room(teacher_id, child_id)
+        age_label = room["age_label"] if room else ""
+        months = self.profile.age_months(child_id, min(today_kst(), date_to).isoformat())
+        traits, _ = self.profile.get_characteristics(child_id)
+        other_names = self.profile.other_child_names(teacher_id, child_id)
+        candidates = [{"n": number, "date": notice["target_date"], "incident": bool(notice["incident"]),
+                       "text": mask_names(notice["edited_text"].strip()[:NOTICE_CHARS], other_names, replacement="또래")}
+                      for number, notice in enumerate(left, 1)]
+        latest = {}
+        for entry in entries:  # the newest entry of each area, in the order of the five areas
+            if entry["area"] not in latest or entry["observed_date"] >= latest[entry["area"]]:
+                latest[entry["area"]] = entry["observed_date"]
+        written = [{"area": name, "date": latest[name]} for name in AREAS if name in latest]
+        allowed = [area] if area else remaining
+        request = prompts.build_area_journal_auto(
+            self.rules, cls=ClassCtx(age_label=age_label, band=age_band_from_label(age_label)),
+            child=ChildCtx(child_id=child_id, name=child["name"], characteristics=traits, age_months=months),
+            candidates=candidates, allowed=allowed, written=written, fixed_area=area,
+        )
+
+        def write() -> dict:
+            result = self.ai.call(request, teacher_id=teacher_id, protect_text=protect_text, visible_child=child_id)
+            data = result.data
+            source = next((notice for number, notice in enumerate(left, 1) if number == data.get("source")), None)
+            if source is None or data.get("area") not in allowed:
+                raise AIBadOutput("관찰일지 초안을 만들지 못했어요. 다시 만들어 주세요.")
+            content = mask_names(str(data.get("content") or "").strip(), other_names, replacement="또래")
+            if not content:
+                raise AIBadOutput("관찰일지 초안이 비어 있어요. 다시 만들어 주세요.")
+            evidence = " ".join(mask_names(str(data.get("evidence") or ""), other_names, replacement="또래").split())
+            return {"area": data["area"], "observed_date": source["target_date"], "memo": evidence, "content": content,
+                    "age_months": self.profile.age_months(child_id, source["target_date"]), "source_notice_id": source["notice_id"]}
+
+        return self.jobs.start(teacher_id, "area_journal_auto_draft", child_id, write)
+
     # --- saving ----------------------------------------------------------------------------------------------------------
     def create(self, teacher_id: str, child_id: str, values: dict) -> dict:
         self.child(teacher_id, child_id)
@@ -188,6 +267,7 @@ class AreaJournalService:
                 (teacher_id,),
             ).fetchall()
         entries = self.store.list(teacher_id, date_from.isoformat(), date_to.isoformat())
+        notice_counts = self.store.notice_counts(teacher_id, date_from.isoformat(), date_to.isoformat())
         result = []
         for row in children:
             own = [entry for entry in entries if entry["child_id"] == row["child_id"]]
@@ -195,7 +275,7 @@ class AreaJournalService:
             result.append({
                 "child_id": row["child_id"], "name": row["name"],
                 "age_months": age_months_on(row["age_months"], row["age_months_as_of"]),
-                "filled_areas": filled, "entries": own,
+                "filled_areas": filled, "entries": own, "notice_count": notice_counts.get(row["child_id"], 0),
             })
         return {"date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "areas": list(AREAS), "children": result}
 

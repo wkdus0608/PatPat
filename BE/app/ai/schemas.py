@@ -153,6 +153,16 @@ AREA_JOURNAL_SCHEMA = {
     "required": ["content"],
     "properties": {"content": _STR},
 }
+# 2026-12-07 (user): the teacher does not choose the area, the date or the memo any more. The model picks one of the
+# confirmed notices (source: its number) and one of the areas still empty, copies the sentences it relied on (evidence),
+# and writes the paragraph. The server checks that the source and the area are among the ones it offered.
+AREA_JOURNAL_AUTO_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["source", "area", "evidence", "content"],
+    "properties": {"source": {"type": "integer"}, "area": {"type": "string", "enum": list(AREAS)}, "evidence": _STR,
+                   "content": _STR},
+}
 
 
 def require_text(data: dict, key: str) -> str:
