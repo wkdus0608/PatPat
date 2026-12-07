@@ -352,7 +352,9 @@ def test_auto_draft_writes_an_entry_from_a_confirmed_notice_with_nothing_filled_
         assert "[채울 영역] 신체운동·건강, 의사소통, 사회관계, 예술경험, 자연탐구" in call.user_text
         assert "[이미 쓴 영역] 없음" in call.user_text
         assert "[후보 1] 2026-11-04 알림장" in call.user_text and "[후보 2] 2026-11-02 알림장" in call.user_text
-        assert newer["text"].strip() in call.user_text and older["text"].strip() in call.user_text
+        for block in (newer["text"] + "\n\n" + older["text"]).split("\n\n"):  # both notices, in labelled parts
+            assert block.strip() in call.user_text
+        assert "반 공통 단락(배경):\n<입력>" in call.user_text and "이 아이 단락:\n<입력>" in call.user_text
         assert "가상지우" not in call.user_text  # a peer's name never reaches the model
         assert env.app.state.ai_client.calls_for(AITask.AREA_JOURNAL) == []
         # the draft is not saved: the teacher reads and saves it
@@ -469,11 +471,29 @@ def test_auto_draft_sends_aliases_only_and_hands_back_the_name_token(tmp_path):
             assert value not in sent
 
 
+@pytest.mark.parametrize("text, stored, parts", [
+    # the day's shared paragraph, the child's own part, the incident section
+    ("다 함께 낙엽을 주웠어요.\n\n하린이는 블록을 쌓았어요.\n\n특이사항\n블록을 쌓다 다퉜어요.", "다 함께 낙엽을 주웠어요.",
+     ("다 함께 낙엽을 주웠어요.", "하린이는 블록을 쌓았어요.", "특이사항\n블록을 쌓다 다퉜어요.")),
+    # the teacher reworded the shared paragraph in the notice: its position still tells it apart
+    ("낙엽을 모두 함께 주웠어요.\n\n하린이는 블록을 쌓았어요.", "다 함께 낙엽을 주웠어요.",
+     ("낙엽을 모두 함께 주웠어요.", "하린이는 블록을 쌓았어요.", "")),
+    # a session with no shared paragraph: everything is the child's own
+    ("하린이는 블록을 쌓았어요.\n\n탑을 보며 웃었어요.", "", ("", "하린이는 블록을 쌓았어요.\n탑을 보며 웃었어요.", "")),
+    # only the child's part is left (the teacher removed the shared paragraph), or only the shared paragraph is there
+    ("하린이는 블록을 쌓았어요.", "다 함께 낙엽을 주웠어요.", ("", "하린이는 블록을 쌓았어요.", "")),
+    ("다 함께 낙엽을 주웠어요.\n\n특이사항\n넘어졌어요.", "다 함께 낙엽을 주웠어요.", ("다 함께 낙엽을 주웠어요.", "", "특이사항\n넘어졌어요.")),
+])
+def test_a_notice_is_split_into_the_shared_paragraph_the_childs_part_and_the_incident(text, stored, parts):
+    assert area.split_notice(text, stored) == dict(zip(("common", "own", "special"), parts))
+
+
 def test_auto_draft_prompt_asks_for_the_pick_and_keeps_the_paragraph_rules(bundle):
     child = ChildCtx("A", "다온", characteristics="말은 두 낱말 단계", age_months=34)
     candidates = [
-        {"n": 1, "date": "2026-11-06", "incident": True, "text": "블록을 쌓다 다퉜어요."},
-        {"n": 2, "date": "2026-11-04", "incident": False, "text": "모래에 물을 부어 산을 만들었어요."},
+        {"n": 1, "date": "2026-11-06", "incident": True, "common": "다 함께 블록놀이를 했어요.", "own": "블록을 높이 쌓았어요.",
+         "special": "특이사항\n블록을 쌓다 다퉜어요."},
+        {"n": 2, "date": "2026-11-04", "incident": False, "common": "", "own": "모래에 물을 부어 산을 만들었어요.", "special": ""},
     ]
     request = prompts.build_area_journal_auto(
         bundle, cls=ClassCtx("영아반", "0-1세"), child=child, candidates=candidates, allowed=["의사소통", "자연탐구"],
@@ -485,7 +505,13 @@ def test_auto_draft_prompt_asks_for_the_pick_and_keeps_the_paragraph_rules(bundl
     assert "[채울 영역] 의사소통, 자연탐구" in text and "[이미 쓴 영역] 신체운동·건강(2026-11-04)" in text
     assert "[후보 1] 2026-11-06 알림장 (사건사고 있음)" in text and "[후보 2] 2026-11-04 알림장\n" in text
     assert "<입력>\n모래에 물을 부어 산을 만들었어요.\n</입력>" in text and "<입력>\n말은 두 낱말 단계\n</입력>" in text
-    assert "'사건사고 있음' 후보는 다른 후보로 채울 수 있으면 고르지 않는다" in text
+    # what the whole class did is background only, and the incident goes in only when it is what was picked
+    first = text[text.index("[후보 1]"):text.index("[후보 2]")]
+    assert first.index("반 공통 단락(배경):") < first.index("이 아이 단락:") < first.index("특이사항:")
+    assert "반 공통 단락(배경)" not in text[text.index("[후보 2]"):]
+    assert "이 아이가 한 것으로 옮기지 않는다" in text and "다른 내용을 골랐으면 특이사항은 한 문장도 옮기지 않는다" in text
+    assert "고른 내용이 사건사고일 때만 사건사고를 쓰고" in text and "알림장에 사건사고가 있으면" not in text
+    assert "본문 어디에도 영역 이름과 '영역'이라는 말을 쓰지 않는다" in text  # the model opened some entries with the area name
     assert "보호자에게 하는 말(하원 시 안내" in text and "다온" not in text
     # the same paragraph rules as the memo-based draft, naming the notice (not a memo) as the source of the facts
     assert "시작(발달 수준)" in text and "한 단락으로 써서 content에 넣는다" in text and "표준보육과정 구간(2세)의 고른 영역 내용" in text

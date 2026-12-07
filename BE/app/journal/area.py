@@ -9,11 +9,13 @@
 아직 채우지 않은 영역을 채울 내용을 하나 골라 그 영역에 맞게 쓴다(영역을 고르면 그 영역으로). 메모로 쓰는 길은 수동 작성으로 남는다.
 """
 from datetime import date, timedelta
+import re
 
 from app.ai import observations, prompts
 from app.ai.anthropic_client import NotConfiguredAIClient
 from app.ai.privacy import mask_names
 from app.ai.prompts import ChildCtx, ClassCtx
+from app.ai.schemas import NOTICE_INCIDENT_HEADING
 from app.ai.types import AIBadOutput
 from app.core.errors import ApiError
 from app.core.timeutil import age_months_on, new_id, now_iso, today_kst
@@ -44,6 +46,24 @@ def resolve_range(date_from: date | None, date_to: date | None) -> tuple[date, d
     return date_from, date_to
 
 
+def split_notice(text: str, common_paragraph: str) -> dict:
+    """A notice is the day's shared paragraph, the child's own part and the 특이사항 section, a blank line between them.
+    The draft must tell them apart: what the whole class did or said is background, not what this child did, and an
+    incident belongs in the entry only when the incident is what was picked. `common_paragraph` is the one the notice's
+    writing session stored (the teacher may have reworded it in the notice, so only its position is relied on)."""
+    blocks = [block.strip() for block in re.split(r"\n\s*\n", text.strip()) if block.strip()]
+    special = ""
+    for index, block in enumerate(blocks):
+        if block.startswith(NOTICE_INCIDENT_HEADING):
+            special, blocks = "\n".join(blocks[index:]), blocks[:index]
+            break
+    shared = ""
+    stored = "".join((common_paragraph or "").split())
+    if stored and blocks and (len(blocks) > 1 or "".join(blocks[0].split()) == stored):
+        shared, blocks = blocks[0], blocks[1:]
+    return {"common": shared, "own": "\n".join(blocks), "special": special}
+
+
 def _not_found() -> ApiError:
     return ApiError(status_code=404, code="NOT_FOUND", message="관찰일지를 찾을 수 없어요.")
 
@@ -71,8 +91,9 @@ class AreaJournalStore:
         """The child's confirmed notices of the period, newest first: what the notice-based draft chooses from."""
         with self.database.connect() as connection:
             rows = connection.execute(
-                "SELECT notice_id, target_date, edited_text, incident FROM notices WHERE teacher_id=? AND child_id=? AND status=? "
-                "AND target_date BETWEEN ? AND ? AND TRIM(edited_text) <> '' ORDER BY target_date DESC, rowid DESC LIMIT ?",
+                "SELECT n.notice_id, n.target_date, n.edited_text, n.incident, s.common_paragraph FROM notices n "
+                "JOIN writing_sessions s ON s.session_id = n.session_id WHERE n.teacher_id=? AND n.child_id=? AND n.status=? "
+                "AND n.target_date BETWEEN ? AND ? AND TRIM(n.edited_text) <> '' ORDER BY n.target_date DESC, n.rowid DESC LIMIT ?",
                 (teacher_id, child_id, CONFIRMED, date_from, date_to, limit),
             ).fetchall()
         return [dict(row) for row in rows]
@@ -210,9 +231,13 @@ class AreaJournalService:
         months = self.profile.age_months(child_id, min(today_kst(), date_to).isoformat())
         traits, _ = self.profile.get_characteristics(child_id)
         other_names = self.profile.other_child_names(teacher_id, child_id)
-        candidates = [{"n": number, "date": notice["target_date"], "incident": bool(notice["incident"]),
-                       "text": mask_names(notice["edited_text"].strip()[:NOTICE_CHARS], other_names, replacement="또래")}
-                      for number, notice in enumerate(left, 1)]
+        candidates = []
+        for number, notice in enumerate(left, 1):
+            parts = split_notice(notice["edited_text"][:NOTICE_CHARS], notice["common_paragraph"])
+            candidates.append({
+                "n": number, "date": notice["target_date"], "incident": bool(notice["incident"] or parts["special"]),
+                **{key: mask_names(value, other_names, replacement="또래") for key, value in parts.items()},
+            })
         latest = {}
         for entry in entries:  # the newest entry of each area, in the order of the five areas
             if entry["area"] not in latest or entry["observed_date"] >= latest[entry["area"]]:

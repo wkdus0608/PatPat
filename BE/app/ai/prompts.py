@@ -783,7 +783,7 @@ def build_journal_individual(
 
 
 # --- quarterly area journal (2026-12-04) ---------------------------------------------------------------------
-def _area_paragraph_lines(cls: ClassCtx, area_text: str, source: str = "메모") -> list[str]:
+def _area_paragraph_lines(cls: ClassCtx, area_text: str, source: str = "메모", incident_rule: str | None = None) -> list[str]:
     """How one entry's paragraph is written (shared by the memo-based draft and the notice-based one)."""
     band = cls.band or "알 수 없음"
     return [
@@ -803,7 +803,7 @@ def _area_paragraph_lines(cls: ClassCtx, area_text: str, source: str = "메모")
         "영역 이름과 '발달 수준:' 같은 제목은 본문에 넣지 않는다.",
         f"- 이름은 쓰지 않는다(문서 헤더에 있다). 주어는 생략하거나 \"{cls.term}\"로 쓰고, 한 건 안에서 섞지 않는다. "
         "다른 아이는 \"또래\"로 쓴다.",
-        f"- {source}에 사건사고가 있으면 확인된 사실 그대로 쓰고, 부드럽게 바꾸거나 더하지 않는다.",
+        incident_rule or f"- {source}에 사건사고가 있으면 확인된 사실 그대로 쓰고, 부드럽게 바꾸거나 더하지 않는다.",
         "- 아이 특성(좋아하는 것, 말하는 수준 등)은 지어 쓰는 장면을 그 아이답게 만드는 데 쓴다. 건강·알레르기·가정 사정 같은 특성은 쓰지 않는다.",
     ]
 
@@ -841,8 +841,9 @@ def build_area_journal_auto(
     written: list[dict], fixed_area: str | None = None,
 ) -> AIRequest:
     """2026-12-07 (user): one click. From the child's confirmed notices the model picks the one that best fills one of the
-    areas still empty and writes that area's entry. `candidates` is [{n, date, text, incident}]; `written` is the areas
-    already filled, each with the date of the notice it came from (so another date is preferred)."""
+    areas still empty and writes that area's entry. `candidates` is [{n, date, incident, common, own, special}] (the day's
+    shared paragraph, the child's own part, the 특이사항 section); `written` is the areas already filled, each with the
+    date of the notice it came from (so another date is preferred)."""
     cls = cls.for_child(child.age_months)
     traits = (child.characteristics or "").strip()
     chosen = (f"교사가 영역을 '{fixed_area}'로 정했다. 이 영역만 쓰고, 이 영역을 가장 잘 채울 후보를 고른다."
@@ -851,25 +852,32 @@ def build_area_journal_auto(
     candidate_lines = []
     for item in candidates:
         mark = " (사건사고 있음)" if item["incident"] else ""
-        candidate_lines.extend((f"[후보 {item['n']}] {item['date']} 알림장{mark}", _wrap(item["text"])))
+        candidate_lines.append(f"[후보 {item['n']}] {item['date']} 알림장{mark}")
+        for label, key in (("반 공통 단락(배경)", "common"), ("이 아이 단락", "own"), ("특이사항", "special")):
+            if item[key]:
+                candidate_lines.extend((f"{label}:", _wrap(item[key])))
     user_text = "\n".join(
         [
             "[작업] 분기 영역 관찰일지 한 건(알림장에서 골라 쓰기)",
             "아래 [알림장 후보]는 교사가 확정한 이 아이의 알림장이다. 후보 가운데 한 내용을 골라, [채울 영역] 중 한 영역의 "
             "관찰일지 한 건을 사무체(~함, ~음, ~임)의 한 단락으로 써서 content에 넣는다. '분기 영역 관찰일지 가이드'를 따른다.",
-            f"- 고르는 법: {chosen} 각 후보에서 이 아이가 한 활동(아이 개별 단락의 행동·말·반응)을 표준보육과정에서 "
-            "그 아이 개월 수 구간의 영역 '내용'과 견주어, 가장 자연스럽게 이어지는 한 가지를 고른다. 반 공통 단락만으로도 "
-            "고를 수 있지만 이 아이의 모습이 담긴 내용을 먼저 고른다.",
+            f"- 고르는 법: {chosen} 각 후보의 '이 아이 단락'에서 이 아이가 한 활동(행동·말·반응)을 표준보육과정에서 "
+            "그 아이 개월 수 구간의 영역 '내용'과 견주어, 가장 자연스럽게 이어지는 한 가지를 고른다.",
+            "- '반 공통 단락'은 반 전체의 이야기다. 장소·재료·함께한 활동을 아는 배경으로만 쓰고, 그 안의 행동·말·표정"
+            "(따옴표 속 말 포함)은 이 아이가 한 것으로 옮기지 않는다. '이 아이 단락'이 다른 놀이를 말하면 이 아이는 그 놀이를 한 것이다. "
+            "'이 아이 단락'이 없는 후보만 있으면 반 공통 활동으로 쓰되, 반 공통 단락의 말은 인용하지 않는다.",
             "- [채울 영역]에 없는 영역은 고르지 않는다. [이미 쓴 영역]은 채웠으니 다시 쓰지 않는다. 그 영역의 근거로 쓴 날짜의 "
             "알림장은 다른 후보로 채울 수 없을 때만 고른다.",
-            "- '사건사고 있음' 후보는 다른 후보로 채울 수 있으면 고르지 않는다. 고르게 되면 가이드의 '사건사고' 절대로 "
-            "사실 그대로 쓴다. 알림장에 없는 사건사고와 건강·돌봄 사실은 쓰지 않는다.",
+            "- 특이사항(다침·다툼)은 평소 놀이로 채울 수 있으면 고르지 않는다. 다른 내용을 골랐으면 특이사항은 한 문장도 옮기지 않는다. "
+            "특이사항 자체를 골랐을 때만 가이드의 '사건사고' 절대로 사실 그대로 쓴다. 알림장에 없는 사건사고와 건강·돌봄 사실은 쓰지 않는다.",
             "- 알림장은 보호자에게 쓴 말투(~했어요)다. content는 관찰일지 사무체로 바꿔 쓰고, 보호자에게 하는 말(하원 시 안내, "
             "집에서 살펴봐 달라는 부탁)은 옮기지 않는다.",
-            "- 출력: source는 고른 후보 번호, area는 고른 영역, evidence는 고른 후보에서 근거로 삼은 문장 1~3개를 "
-            "후보 글 그대로 옮겨 적은 것(줄바꿈 없이), content는 관찰일지 한 단락이다.",
-            "- 발달 수준은 아래 이 아이 개월 수 기준으로 쓴다.",
-            *_area_paragraph_lines(cls, "고른 영역", "알림장"),
+            "- 출력: source는 고른 후보 번호, area는 고른 영역, evidence는 그 후보의 '이 아이 단락'(특이사항을 골랐으면 특이사항)에서 "
+            "근거로 삼은 문장 1~3개를 글 그대로 옮겨 적은 것(줄바꿈 없이), content는 관찰일지 한 단락이다.",
+            "- 발달 수준은 아래 이 아이 개월 수 기준으로 쓴다. 첫 문장을 '3-5세 ○○ 영역에서'처럼 연령 구간이나 영역 이름으로 "
+            "시작하지 않고 아이가 보이는 모습으로 바로 연다. 본문 어디에도 영역 이름과 '영역'이라는 말을 쓰지 않는다.",
+            *_area_paragraph_lines(cls, "고른 영역", "알림장",
+                                   "- 고른 내용이 사건사고일 때만 사건사고를 쓰고, 그때는 확인된 사실 그대로 쓴다(부드럽게 바꾸거나 더하지 않는다)."),
             "",
             _class_info(cls),
             f"- 이 아이 개월 수: {age_text(child.age_months)}",
