@@ -1,8 +1,8 @@
 """분기 영역 관찰일지(2026-12-04 멘토 피드백).
 
-어린이집은 분기(3개월)마다 아이마다 표준보육과정 5영역을 한 건씩 채운다(아이 6명이면 분기에 30건). 한 건은 발달 수준
-(아이 개월 수로 추정) → 교사의 지원 → 아이의 반응 → 앞으로의 지원이 문장마다 이어지는 한 단락이다(2026-12-05 사용자:
-네 칸으로 나누지 않는다). 교사가 메모를 적으면 AI가 단락 초안을 쓰고, 교사가 고쳐 저장한다. 분기는 달력 기준(1~3월, 4~6월,
+어린이집은 분기(3개월)마다 아이마다 표준보육과정 5영역을 한 건씩 채운다(아이 6명이면 분기에 30건). 한 건은 관찰한 행동 → 교사의
+지원 → 평가(아이 개월 수의 표준보육과정 구간) → 추후 계획이 문장마다 이어지는 한 단락이다(2026-12-05 사용자: 네 칸으로
+나누지 않는다. 순서는 2026-12-08 멘토 피드백). 교사가 메모를 적으면 AI가 단락 초안을 쓰고, 교사가 고쳐 저장한다. 분기는 달력 기준(1~3월, 4~6월,
 7~9월, 10~12월)이 기본이고 화면에서 기간을 바꿀 수 있다.
 
 2026-12-07 사용자 지시: 교사가 영역·관찰일·메모를 고르지 않는다. '관찰일지 작성하기'를 누르면 AI가 확정한 알림장에서
@@ -73,6 +73,21 @@ def candidate_parts(parts: dict) -> dict:
         return parts
     first = re.split(r"(?<=[.!?])\s+", parts["common"], maxsplit=1)[0]
     return {**parts, "common": first}
+
+
+_QUOTED = re.compile(r"""("[^"\n]*"|“[^”\n]*”|'[^'\n]*'|‘[^’\n]*’)""")
+# what follows '선생님' and what follows '교사' in its place (the particle changes with the missing final consonant)
+_TEACHER_PARTICLES = {"께서도": "도", "께서는": "는", "께서": "가", "께": "에게", "으로": "로", "이랑": "랑",
+                      "은": "는", "을": "를", "이": "가", "과": "와"}
+_TEACHER_WORD = re.compile("선생님(" + "|".join(_TEACHER_PARTICLES) + ")?")
+
+
+def formal_teacher(text: str) -> str:
+    """A journal says '교사'; notices say '선생님' and the model carries it over. A child's quoted words stay."""
+    parts = _QUOTED.split(text)
+    for index in range(0, len(parts), 2):
+        parts[index] = _TEACHER_WORD.sub(lambda match: "교사" + _TEACHER_PARTICLES.get(match[1], ""), parts[index])
+    return "".join(parts)
 
 
 def _not_found() -> ApiError:
@@ -212,7 +227,7 @@ class AreaJournalService:
 
         def write() -> dict:
             result = self.ai.call(request, teacher_id=teacher_id, protect_text=protect_text, visible_child=child_id)
-            content = mask_names(str(result.data.get("content") or "").strip(), other_names, replacement="또래")
+            content = formal_teacher(mask_names(str(result.data.get("content") or "").strip(), other_names, replacement="또래"))
             if not content:
                 raise AIBadOutput("관찰일지 초안이 비어 있어요. 다시 만들어 주세요.")
             return {"content": content, "age_months": months}
@@ -271,7 +286,7 @@ class AreaJournalService:
             source = next((notice for number, notice in enumerate(left, 1) if number == data.get("source")), None)
             if source is None or data.get("area") not in allowed:
                 raise AIBadOutput("관찰일지 초안을 만들지 못했어요. 다시 만들어 주세요.")
-            content = mask_names(str(data.get("content") or "").strip(), other_names, replacement="또래")
+            content = formal_teacher(mask_names(str(data.get("content") or "").strip(), other_names, replacement="또래"))
             if not content:
                 raise AIBadOutput("관찰일지 초안이 비어 있어요. 다시 만들어 주세요.")
             evidence = " ".join(mask_names(str(data.get("evidence") or ""), other_names, replacement="또래").split())

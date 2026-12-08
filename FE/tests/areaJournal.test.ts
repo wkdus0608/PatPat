@@ -1,5 +1,6 @@
 // 분기 영역 관찰일지(2026-12-04 멘토 피드백, 사용자 결정: 분기는 달력 기준이고 화면에서 바꿀 수 있음). 가상 이름만 쓴다.
-// 2026-12-05 사용자 결정: 한 건은 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원이 이어지는 한 단락(content)이다.
+// 2026-12-05 사용자 결정: 한 건은 이어지는 한 단락(content)이다. 2026-12-08 사용자 지시(멘토 피드백)로 순서를
+// 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원에서 관찰한 행동 → 교사의 지원 → 평가 → 추후 계획으로 바꿨다.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createV2Api, type AreaJournalChild, type AreaJournalEntry } from '../src/api/v2';
@@ -55,7 +56,7 @@ test('an entry is one paragraph, saved only when it is written, and an edit send
   assert.equal(hasContent(emptyForm('의사소통', '2026-12-04')), false);
   assert.equal(hasContent({ content: '  \n ' }), false);
   assert.equal(hasContent(formOf(entry())), true);
-  assert.equal(AREA_JOURNAL_FLOW, '발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원');
+  assert.equal(AREA_JOURNAL_FLOW, '관찰한 행동 → 교사의 지원 → 평가 → 추후 계획');
   const saved = entry();
   const changed = PARAGRAPH.replace('거리를 늘려', '공의 크기를 바꾸어');
   const form = { ...formOf(saved), content: changed, memo: '볼링 놀이, 좋아함' };

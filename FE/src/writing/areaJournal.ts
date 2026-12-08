@@ -1,10 +1,10 @@
 // 분기 영역 관찰일지(2026-12-04 멘토 피드백) 화면의 계산. 분기마다 아이별로 표준보육과정 5영역을 한 건씩 채우고,
-// 한 건은 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원이 문장마다 이어지는 한 단락이다(2026-12-05 사용자 결정).
+// 한 건은 관찰한 행동 → 교사의 지원 → 평가 → 추후 계획이 문장마다 이어지는 한 단락이다(2026-12-05 사용자 결정, 순서는 12/08 멘토 피드백).
 // 2026-12-07 사용자 요청: 교사가 영역·관찰일·메모를 고르지 않고, 확정한 알림장에서 AI가 골라 쓴다. 메모로 쓰는 길은 수동 작성이다.
 import type { Area, AreaJournalChild, AreaJournalEntry, AreaJournalInput, Job } from '../api/v2';
 import type { Range } from './journalRange';
 
-export const AREA_JOURNAL_FLOW = '발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원';
+export const AREA_JOURNAL_FLOW = '관찰한 행동 → 교사의 지원 → 평가 → 추후 계획';
 
 const FORM_KEYS = ['area', 'observed_date', 'memo', 'content'] as const;
 
@@ -53,8 +53,8 @@ export function ageLabel(months: number | null): string {
 
 export function ageHint(months: number | null): string {
   return months == null
-    ? '개월 수가 없어 반 연령에 맞춰 써요. 설정에서 아이 개월 수를 넣으면 발달 수준이 더 정확해져요.'
-    : '지금 ' + months + '개월이에요. 관찰일 기준 개월 수에 맞춰 발달 수준을 추정해 써요.';
+    ? '개월 수가 없어 반 연령에 맞춰 써요. 설정에서 아이 개월 수를 넣으면 평가가 더 정확해져요.'
+    : '지금 ' + months + '개월이에요. 관찰일 기준 개월 수에 맞춰 써요.';
 }
 
 /** 반 전체에서 채운 칸 수. 아이 6명이면 분기에 30칸. */

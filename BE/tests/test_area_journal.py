@@ -1,7 +1,7 @@
 """분기 영역 관찰일지(2026-12-04 멘토 피드백, 사용자 결정).
 
-분기(달력 기준이고 화면에서 바꿀 수 있음)마다 아이마다 표준보육과정 5영역을 한 건씩 채운다. 한 건은 발달 수준(아이 개월 수
-기준) → 교사의 지원 → 아이의 반응 → 앞으로의 지원 순서이고, 이 흐름이 반드시 있어야 한다. 2026-12-05 사용자 결정: 한 건은
+분기(달력 기준이고 화면에서 바꿀 수 있음)마다 아이마다 표준보육과정 5영역을 한 건씩 채운다. 한 건은 관찰한 행동 → 교사의
+지원 → 평가(아이 개월 수 기준) → 추후 계획 순서이고, 이 흐름이 반드시 있어야 한다(순서는 2026-12-08 사용자 지시). 2026-12-05 사용자 결정: 한 건은
 모든 문장이 이어지는 한 단락이고, 네 칸으로 나누지 않는다. 가상 이름만 쓴다.
 """
 from datetime import date
@@ -74,12 +74,21 @@ def test_prompt_asks_for_one_connected_paragraph_in_order_from_the_childs_own_ag
     request = prompts.build_area_journal(bundle, cls=ClassCtx("영아반", "0-1세"), child=child, area="신체운동·건강",
                                          observed_date="2026-12-04", memo="볼링 놀이")
     text = request.user_text
-    steps = ("시작(발달 수준)", "이어서(교사의 지원)", "이어서(아이의 반응)", "마무리(앞으로의 지원)")
+    # 2026-12-08 사용자 지시(멘토 피드백: 객관적 행동 관찰 → 교사의 지원 → 추후 계획·평가)로 순서가 바뀌었다.
+    # 예전 기대값: 시작(발달 수준) → 이어서(교사의 지원) → 이어서(아이의 반응) → 마무리(앞으로의 지원).
+    steps = ("시작(관찰)", "이어서(교사의 지원)", "이어서(평가)", "마무리(추후 계획)")
     order = [text.index(step) for step in steps]
     assert order == sorted(order)
     assert "한 단락으로 써서 content에 넣는다" in text and "모든 문장이 앞 문장을 받아 이어진다" in text
     assert "제목·번호·줄바꿈으로 나누거나" in text
     assert "표준보육과정 구간(2세)의 '신체운동·건강' 내용" in text
+    # a memo is the teacher's own record: all of it goes in, and nothing is cut to two or three things
+    assert "메모의 행동과 말은 빠짐없이 살리고" in text and "2~3가지만" not in text
+    # the assessment never turns a quarrel or something not done yet into an ability shown
+    assert "관찰에 없는 능력을 보였다고 쓰지 않는다" in text and "'~하는 경험이 필요함'으로 쓴다" in text
+    assert "지적하지 않고, 보인 모습만 평가한다" in text
+    # after an incident only what the teacher wrote counts as what the teacher did
+    assert "메모에 적힌 조치(처치·연락 등)만이다" in text and "했다고 지어 쓰지 않는다" in text
     assert "이 아이 개월 수(관찰일 기준): 34개월(만 2세)" in text and "- 호칭: 영아" in text
     assert "<입력>\n볼링 놀이\n</입력>" in text and "<입력>\n말은 두 낱말 단계\n</입력>" in text
     assert f"약 {prompts.AREA_JOURNAL_TARGET_CHARS}자" in text and "다온" not in text
@@ -95,7 +104,8 @@ def test_area_journal_runs_on_its_own_rules_under_its_own_preface(bundle):
                                          area="자연탐구", observed_date="2026-12-04", memo="낙엽 놀이")
     assert request.system_text == prompts.AREA_JOURNAL_PREFACE + "\n\n" + bundle.text_for(AREA_JOURNAL_RULES)
     assert request.system_text != prompts.AREA_JOURNAL_PREFACE + "\n\n" + bundle.text_for(JOURNAL_RULES)
-    assert "발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원" in request.system_text
+    assert "관찰한 행동 → 교사의 지원 → 평가 → 추후 계획" in request.system_text  # 2026-12-08 새 순서
+    assert "발달 수준 → 교사의 지원" not in request.system_text  # the old order reaches the model nowhere
     assert "관찰일지 한 건은 한 단락이다" in request.system_text
     assert "notice/guide.md" not in request.system_text and bundle.text_for(NOTICE_RULES) not in request.system_text
     guide = bundle.files["observation/area_guide.md"]
@@ -583,6 +593,21 @@ def test_auto_draft_prompt_asks_for_the_pick_and_keeps_the_paragraph_rules(bundl
     assert "본문 어디에도 영역 이름과 '영역'이라는 말을 쓰지 않는다" in text  # the model opened some entries with the area name
     assert "보호자에게 하는 말(하원 시 안내" in text and "다온" not in text
     # the same paragraph rules as the memo-based draft, naming the notice (not a memo) as the source of the facts
-    assert "시작(발달 수준)" in text and "한 단락으로 써서 content에 넣는다" in text and "표준보육과정 구간(2세)의 고른 영역 내용" in text
+    # from a notice only what belongs to the area is taken, except that an incident keeps every fact (2026-12-08)
+    assert "행동·말 2~3가지만 쓴다" in text and "알림장 이야기를 처음부터 끝까지 옮기지 않고" in text
+    assert "부위·정도·조치는 하나도 빼지 않는다" in text and "알림장의 행동과 말은 빠짐없이 살리고" not in text
+    assert "시작(관찰)" in text and "한 단락으로 써서 content에 넣는다" in text and "표준보육과정 구간(2세)의 고른 영역 내용" in text
     assert "알림장에 있는 지원은 그대로 살리고" in text and "메모에 있는 지원" not in text
     assert request.payload["allowed"] == ["의사소통", "자연탐구"] and request.payload["used_dates"] == ["2026-11-04"]
+
+
+@pytest.mark.parametrize("written, expected", [
+    ("선생님을 올려다보며 웃음.", "교사를 올려다보며 웃음."),
+    ("선생님이 말을 건네자 선생님께 감.", "교사가 말을 건네자 교사에게 감."),
+    ("선생님과 선생님의 손을 봄. 선생님께서도 웃음.", "교사와 교사의 손을 봄. 교사도 웃음."),
+    ("“선생님, 이거 봐요!”라고 말하며 선생님은 지켜봄.", "“선생님, 이거 봐요!”라고 말하며 교사는 지켜봄."),
+    ('"선생님이 해 줘"라고 함.', '"선생님이 해 줘"라고 함.'),
+])
+def test_a_journal_says_teacher_the_formal_way_but_keeps_the_childs_words(written, expected):
+    # 2026-12-08: the journal is a record, so the notice's '선생님' does not carry over (mentor feedback)
+    assert area.formal_teacher(written) == expected

@@ -58,7 +58,7 @@ class AreaJournalCreate(BaseModel):
     area: AreaName
     observed_date: date
     memo: str = Field(default="", max_length=5000)
-    content: str = Field(max_length=6000, description="관찰일지 한 단락: 발달 수준(아이 개월 수 기준) → 교사의 지원 → 아이의 반응 → 앞으로의 지원")
+    content: str = Field(max_length=6000, description="관찰일지 한 단락: 관찰한 행동 → 교사의 지원 → 평가(아이 개월 수의 표준보육과정 구간 기준) → 추후 계획")
 
 
 class AreaJournalPatch(BaseModel):
@@ -122,7 +122,7 @@ def overview(teacher: CurrentTeacher, services: ServicesDependency, date_from: F
 @area_journal_router.post(
     "/children/{child_id}/area-journals/draft", status_code=202, response_model=JobResponse,
     summary="영역 관찰일지 AI 초안",
-    description="메모와 아이 개월 수로 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원이 이어지는 한 단락 초안(content)을 만듭니다. "
+    description="메모와 아이 개월 수로 관찰한 행동 → 교사의 지원 → 평가 → 추후 계획이 이어지는 한 단락 초안(content)을 만듭니다. "
                 "결과는 작업의 result입니다.",
 )
 def draft(child_id: str, body: AreaJournalDraft, teacher: CurrentTeacher, services: ServicesDependency,
