@@ -49,6 +49,7 @@ class AreaJournalAutoDraft(BaseModel):
     area: AreaName | None = Field(default=None, description="영역을 정하면 그 영역으로, 없으면 AI가 비어 있는 영역 중에서 고른다.")
     exclude_notice_ids: list[str] = Field(default_factory=list, max_length=NOTICE_CANDIDATES,
                                           description="이미 보여 준 근거 알림장(다른 내용으로 다시 만들 때)")
+    force: bool = Field(default=False, description="맞는 내용이 없다는 결과 뒤에 '그래도 채워 쓰기': 가장 가까운 알림장으로 쓴다.")
 
 
 class AreaJournalCreate(BaseModel):
@@ -138,6 +139,7 @@ def draft(child_id: str, body: AreaJournalDraft, teacher: CurrentTeacher, servic
     description="기간 안에 확정한 알림장 가운데 아직 채우지 않은 영역을 채울 내용을 AI가 하나 골라 그 영역에 맞게 한 단락(content)으로 씁니다. "
                 "영역·관찰일·메모를 보낼 필요가 없습니다. 결과는 작업의 result(area, observed_date, memo=근거 문장, content, age_months)입니다. "
                 "저장은 하지 않으니 교사가 고친 뒤 POST /children/{child_id}/area-journals로 저장합니다. "
+                "알림장에 그 영역과 이어지는 내용이 없으면 글 없이 result={fits: false, areas}이고, force=true로 다시 부르면 채워 씁니다. "
                 "영역을 모두 채웠으면 AREAS_ALL_FILLED, 확정한 알림장이 없으면 NO_NOTICE_SOURCE입니다.",
 )
 def auto_draft(child_id: str, body: AreaJournalAutoDraft, teacher: CurrentTeacher, services: ServicesDependency,
@@ -145,7 +147,7 @@ def auto_draft(child_id: str, body: AreaJournalAutoDraft, teacher: CurrentTeache
     start, end = resolve_range(body.date_from, body.date_to)
     return job_response(services.area_journal.auto_draft(
         teacher.teacher_id, child_id, date_from=start, date_to=end, area=body.area,
-        exclude_notice_ids=body.exclude_notice_ids, protect_text=protect_text,
+        exclude_notice_ids=body.exclude_notice_ids, force=body.force, protect_text=protect_text,
     ))
 
 

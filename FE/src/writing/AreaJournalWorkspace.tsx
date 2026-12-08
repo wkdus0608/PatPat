@@ -1,5 +1,6 @@
 // 분기 영역 관찰일지(2026-12-04 멘토 피드백): 분기마다 아이별로 표준보육과정 5영역을 한 건씩 채운다.
 // 한 건은 발달 수준 → 교사의 지원 → 아이의 반응 → 앞으로의 지원이 이어지는 한 단락이다(2026-12-05: 네 칸으로 나누지 않는다).
+// 2026-12-08: 알림장에 그 영역으로 쓸 내용이 없으면 AI가 억지로 쓰지 않고 알려 주며, 직접 쓰거나 그래도 채워 쓰게 한다.
 // 2026-12-07 사용자 요청: 영역·관찰일·메모를 고르는 화면이 너무 복잡해서, 아이마다 카드를 두고 '관찰일지 작성하기' 한 번이면
 // 확정한 알림장에서 아직 안 쓴 영역을 채울 내용을 AI가 골라 쓴다. 쓴 영역은 눌러도 되지 않게 막고, 영역을 누르면 그 영역으로 좁힌다.
 // 메모로 직접 쓰는 길은 맨 아래 '수동으로 작성하기'로 남는다.
@@ -14,8 +15,9 @@ import { DatePicker, todayDate } from '../ui/DatePicker';
 import { colors, space } from '../ui/theme';
 import { WorkButton, WorkChoice, WorkField, WorkMessage, useWorkAction, workStyles } from '../ui/WorkFields';
 import {
-  AREA_JOURNAL_FLOW, ageHint, ageLabel, autoBlockedReason, autoDraftOf, autoHint, changedFields, defaultObservedDate, emptyForm,
-  firstEmptyArea, formOf, hasContent, isDirty, progressText, remainingAreas, shortDate, snippet, writtenEntries, type AutoDraft,
+  AREA_JOURNAL_FLOW, FORCED_DRAFT_NOTE, NO_OTHER_FIT, ageHint, ageLabel, autoBlockedReason, autoDraftOf, autoHint, changedFields,
+  defaultObservedDate, emptyForm, firstEmptyArea, formOf, hasContent, isDirty, noFitAreas, noFitMessage, progressText,
+  remainingAreas, shortDate, snippet, writtenEntries, type AutoDraft,
 } from './areaJournal';
 import { quarterLabel, quarterRange, shiftQuarter, type Range } from './journalRange';
 import { JournalText } from './JournalWorkspace';
@@ -136,8 +138,8 @@ function AreaJournalEditor({ api, child, entry, area, range, embedded, onSaved, 
 }
 
 // 알림장에서 골라 쓴 초안: 어느 영역을 어느 날 알림장에서 가져왔는지와 근거 문장을 보여 주고, 글만 고쳐 저장한다.
-function AutoDraftPanel({ draft, regenerating, error, onRegenerate, onSave, onClose }: {
-  draft: AutoDraft; regenerating: boolean; error: string | null;
+function AutoDraftPanel({ draft, forced, note, regenerating, error, onRegenerate, onSave, onClose }: {
+  draft: AutoDraft; forced: boolean; note?: string; regenerating: boolean; error: string | null;
   onRegenerate(): void; onSave(form: AreaJournalInput): Promise<void>; onClose(): void;
 }) {
   const [content, setContent] = useState(draft.form.content);
@@ -166,6 +168,7 @@ function AutoDraftPanel({ draft, regenerating, error, onRegenerate, onSave, onCl
     <View style={styles.sub}>
       <Text style={workStyles.label}>{draft.form.area} · {shortDate(draft.form.observed_date)} 알림장에서 가져왔어요</Text>
       {!!draft.form.memo && <Text style={styles.evidence}>“{draft.form.memo}”</Text>}
+      {forced && <WorkMessage error>{FORCED_DRAFT_NOTE}</WorkMessage>}
       <WorkField label="관찰일지" value={content} multiline maxLength={6000} editable={!busy}
         placeholder={AREA_JOURNAL_FLOW + '이 이어지는 한 단락'} style={styles.paragraph}
         onChangeText={value => { setConfirmClose(false); setContent(value); }} />
@@ -173,6 +176,7 @@ function AutoDraftPanel({ draft, regenerating, error, onRegenerate, onSave, onCl
         {draft.ageMonths == null ? '개월 수 없이 만든 초안이에요.' : draft.ageMonths + '개월 기준으로 만든 초안이에요.'} 고친 뒤 저장해 주세요.
       </WorkMessage>
       {regenerating && <WorkMessage>다른 알림장 내용으로 다시 만들고 있어요. 10~20초쯤 걸려요.</WorkMessage>}
+      {note && !regenerating && <WorkMessage>{note}</WorkMessage>}
       {confirmClose && <WorkMessage error>고친 내용이 있어요. 한 번 더 누르면 저장하지 않고 닫혀요.</WorkMessage>}
       {(error || saving.error) && <WorkMessage error>{error ?? saving.error}</WorkMessage>}
       <View style={[workStyles.row, styles.actions]}>
@@ -184,7 +188,29 @@ function AutoDraftPanel({ draft, regenerating, error, onRegenerate, onSave, onCl
   );
 }
 
-type CardPanel = { kind: 'auto'; draft: AutoDraft; used: string[] } | { kind: 'edit'; entryId: string };
+// 알림장에 맞는 내용이 없을 때: 억지로 쓰지 않고, 직접 쓸지 그래도 채워 쓸지 고르게 한다.
+function NoFitPanel({ areas, busy, error, onManual, onForce, onClose }: {
+  areas: readonly Area[]; busy: boolean; error: string | null; onManual(): void; onForce(): void; onClose(): void;
+}) {
+  return (
+    <View style={styles.sub}>
+      <WorkMessage>{noFitMessage(areas)}</WorkMessage>
+      {busy && <WorkMessage>가장 가까운 알림장으로 채워 쓰고 있어요.</WorkMessage>}
+      {error && <WorkMessage error>{error}</WorkMessage>}
+      <View style={[workStyles.row, styles.actions]}>
+        <WorkButton label="닫기" secondary disabled={busy} onPress={onClose} />
+        <WorkButton label="그래도 채워 쓰기" secondary busy={busy} onPress={onForce} />
+        <WorkButton label="직접 쓰기" disabled={busy} onPress={onManual} />
+      </View>
+    </View>
+  );
+}
+
+type CardPanel =
+  | { kind: 'auto'; draft: AutoDraft; used: string[]; forced: boolean; note?: string }
+  | { kind: 'none'; areas: Area[]; used: string[] }
+  | { kind: 'manual'; area: Area }
+  | { kind: 'edit'; entryId: string };
 
 // 아이 한 명의 카드: 영역 칩(쓴 영역은 막힘), 적은 관찰일지, '관찰일지 작성하기'. 초안과 수정은 카드 안에서 열린다.
 function AreaChildCard({ api, child, areas, range, outputBusy, outputDisabled, onOutput, onPanel, onSaved, onReload }: {
@@ -206,11 +232,24 @@ function AreaChildCard({ api, child, areas, range, outputBusy, outputDisabled, o
     return () => onPanel(child.child_id, false);
   }, [child.child_id, onPanel, open]);
 
-  async function write(used: string[]) {
-    const job = await waitForJob(api, await api.autoDraftAreaJournal(child.child_id, { range, area: area ?? undefined, excludeNoticeIds: used }));
+  async function write(used: string[], force = false) {
+    setPanel(current => current?.kind === 'auto' ? { ...current, note: undefined } : current);
+    const job = await waitForJob(api, await api.autoDraftAreaJournal(child.child_id,
+      { range, area: area ?? undefined, excludeNoticeIds: used, force }));
+    const missing = noFitAreas(job.result);
+    if (missing) {
+      // '다른 내용으로 다시'에서 없다고 하면 보던 초안은 남긴다.
+      setPanel(current => current?.kind === 'auto' ? { ...current, note: NO_OTHER_FIT } : { kind: 'none', areas: missing, used });
+      return;
+    }
     const draft = autoDraftOf(job.result);
     if (!draft) throw new ApiError(0, 'AI_BAD_OUTPUT', '글을 만드는 중 문제가 생겼어요. 다시 시도해 주세요.');
-    setPanel({ kind: 'auto', draft, used: draft.sourceNoticeId ? [...used, draft.sourceNoticeId] : used });
+    setPanel({ kind: 'auto', draft, forced: force, used: draft.sourceNoticeId ? [...used, draft.sourceNoticeId] : used });
+  }
+
+  function closePanel() {
+    setPanel(null);
+    writing.setError(null);
   }
 
   async function saveDraft(form: AreaJournalInput) {
@@ -256,9 +295,15 @@ function AreaChildCard({ api, child, areas, range, outputBusy, outputDisabled, o
           ))}
         </View>
       )}
-      {panel?.kind === 'auto' && <AutoDraftPanel key={panel.used.join(',')} draft={panel.draft} regenerating={writing.busy}
-        error={writing.error} onRegenerate={() => { void writing.run(() => write(panel.used)); }}
-        onSave={saveDraft} onClose={() => { setPanel(null); writing.setError(null); }} />}
+      {panel?.kind === 'auto' && <AutoDraftPanel key={panel.used.join(',')} draft={panel.draft} forced={panel.forced}
+        note={panel.note} regenerating={writing.busy} error={writing.error}
+        onRegenerate={() => { void writing.run(() => write(panel.used, panel.forced)); }} onSave={saveDraft} onClose={closePanel} />}
+      {panel?.kind === 'none' && <NoFitPanel areas={panel.areas} busy={writing.busy} error={writing.error}
+        onManual={() => { writing.setError(null); setPanel({ kind: 'manual', area: panel.areas[0] }); }}
+        onForce={() => { void writing.run(() => write(panel.used, true)); }} onClose={closePanel} />}
+      {panel?.kind === 'manual' && <AreaJournalEditor embedded api={api} child={child} entry={null} area={panel.area} range={range}
+        onSaved={saved => { setPanel(null); setChosen(null); onSaved(saved.observed_date, `${child.name} · ${saved.area} 관찰일지를 저장했어요.`); }}
+        onDeleted={closePanel} onConflict={() => { closePanel(); onReload(); }} onClose={closePanel} />}
       {panel?.kind === 'edit' && editing && <AreaJournalEditor key={editing.entry_id} embedded api={api} child={child} entry={editing}
         area={editing.area} range={range}
         onSaved={saved => { setPanel(null); onSaved(saved.observed_date, `${child.name} · ${saved.area} 관찰일지를 저장했어요.`); }}
@@ -362,7 +407,7 @@ export function AreaJournalWorkspace({ api, active, rosterVersion }: { api: V2Ap
           onChange={to => { if (to) changeRange({ ...range, to }); }} /></View>
       </View>
       <WorkMessage>
-        아이마다 '관찰일지 작성하기'를 누르면 확정한 알림장에서 아직 안 쓴 영역을 채울 내용을 AI가 골라 써 줘요. 영역을 누르면 그 영역으로 좁혀요.
+        아이마다 '관찰일지 작성하기'를 누르면 확정한 알림장에서 아직 안 쓴 영역을 채울 내용을 AI가 골라 써 줘요. 영역을 누르면 그 영역으로 좁히고, 맞는 내용이 없으면 알려 줘요.
         한 건은 {AREA_JOURNAL_FLOW}이 이어지는 한 단락이에요.
       </WorkMessage>
       {message && <WorkMessage>{message}</WorkMessage>}

@@ -159,8 +159,8 @@ AREA_JOURNAL_SCHEMA = {
 AREA_JOURNAL_AUTO_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["source", "area", "evidence", "content"],
-    "properties": {"source": {"type": "integer"}, "area": {"type": "string", "enum": list(AREAS)}, "evidence": _STR,
+    "required": ["fits", "source", "area", "evidence", "content"],
+    "properties": {"fits": {"type": "boolean"}, "source": {"type": "integer"}, "area": {"type": "string", "enum": list(AREAS)}, "evidence": _STR,
                    "content": _STR},
 }
 

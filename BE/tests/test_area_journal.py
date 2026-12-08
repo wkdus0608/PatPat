@@ -442,6 +442,39 @@ def test_a_candidate_keeps_the_shared_paragraph_short_when_the_child_has_a_part(
     assert area.candidate_parts(split) == {**split, "common": common}
 
 
+# 2026-12-08 (user): 알림장에 그 영역으로 쓸 내용이 없으면 억지로 쓰지 않고 알려 주고, 교사가 원하면 채워 쓴다.
+def _says_nothing_fits_unless_forced(request):
+    if request.payload["force"]:
+        return {"fits": True, "source": 1, "area": request.payload["allowed"][0], "evidence": "블록을 쌓았어요.",
+                "content": "블록을 쌓으며 놀이함."}
+    return {"fits": False, "source": 0, "area": request.payload["allowed"][0], "evidence": "", "content": ""}
+
+
+def test_auto_draft_says_when_nothing_fits_and_writes_anyway_only_when_asked(tmp_path, pinned_today):
+    with running_env(tmp_path) as env:
+        child_id, = add_children(env, ["가상하린"])
+        notice = _confirmed_notice(env, "가상하린", "2026-11-02", "블록을 쌓았어요.")
+        env.app.state.ai_client.handlers[AITask.AREA_JOURNAL_AUTO] = _says_nothing_fits_unless_forced
+        assert _result(env, _auto(env, child_id, area="의사소통")) == {"fits": False, "areas": ["의사소통"]}
+        assert _save(env, child_id, "신체운동·건강").status_code == 201
+        assert _result(env, _auto(env, child_id)) == {"fits": False, "areas": ["의사소통", "사회관계", "예술경험", "자연탐구"]}
+        draft = _result(env, _auto(env, child_id, area="의사소통", force=True))
+        assert draft["source_notice_id"] == notice["notice_id"] and draft["area"] == "의사소통" and draft["content"]
+        asked = [call.user_text for call in env.app.state.ai_client.calls_for(AITask.AREA_JOURNAL_AUTO)]
+        assert "억지로 잇지 말고" in asked[0] and "반드시 쓴다" not in asked[0]
+        assert "반드시 쓴다" in asked[-1] and "억지로 잇지 말고" not in asked[-1]
+
+
+def test_a_forced_draft_must_still_come_back_with_text(tmp_path):
+    with running_env(tmp_path) as env:
+        child_id, = add_children(env, ["가상하린"])
+        _confirmed_notice(env, "가상하린", "2026-11-02", "블록을 쌓았어요.")
+        env.app.state.ai_client.handlers[AITask.AREA_JOURNAL_AUTO] = lambda request: {
+            "fits": False, "source": 0, "area": "의사소통", "evidence": "", "content": ""}
+        job = _auto(env, child_id, area="의사소통", force=True).json()
+        assert job["status"] == "failed" and job["error_code"] == "AI_BAD_OUTPUT"
+
+
 def test_auto_draft_is_only_for_the_teachers_own_children(tmp_path):
     with running_env(tmp_path) as env:
         child_id, = add_children(env, ["가상하린"])
@@ -536,7 +569,8 @@ def test_auto_draft_prompt_asks_for_the_pick_and_keeps_the_paragraph_rules(bundl
     text = request.user_text
     assert request.task is AITask.AREA_JOURNAL_AUTO and request.schema is schemas.AREA_JOURNAL_AUTO_SCHEMA
     assert request.system_text == prompts.AREA_JOURNAL_PREFACE + "\n\n" + bundle.text_for(AREA_JOURNAL_RULES)
-    assert schemas.AREA_JOURNAL_AUTO_SCHEMA["required"] == ["source", "area", "evidence", "content"]
+    # 2026-12-08 (user): the model may answer that nothing fits, so "fits" joined the answer
+    assert schemas.AREA_JOURNAL_AUTO_SCHEMA["required"] == ["fits", "source", "area", "evidence", "content"]
     assert "[채울 영역] 의사소통, 자연탐구" in text and "[이미 쓴 영역] 신체운동·건강(2026-11-04)" in text
     assert "[후보 1] 2026-11-06 알림장 (사건사고 있음)" in text and "[후보 2] 2026-11-04 알림장\n" in text
     assert "<입력>\n모래에 물을 부어 산을 만들었어요.\n</입력>" in text and "<입력>\n말은 두 낱말 단계\n</입력>" in text

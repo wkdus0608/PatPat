@@ -838,17 +838,27 @@ def build_area_journal(
 
 def build_area_journal_auto(
     bundle: RulesBundle, *, cls: ClassCtx, child: ChildCtx, candidates: list[dict], allowed: list[str],
-    written: list[dict], fixed_area: str | None = None,
+    written: list[dict], fixed_area: str | None = None, force: bool = False,
 ) -> AIRequest:
     """2026-12-07 (user): one click. From the child's confirmed notices the model picks the one that best fills one of the
     areas still empty and writes that area's entry. `candidates` is [{n, date, incident, common, own, special}] (the day's
     shared paragraph, the child's own part, the 특이사항 section); `written` is the areas already filled, each with the
-    date of the notice it came from (so another date is preferred)."""
+    date of the notice it came from (so another date is preferred).
+    2026-12-08 (user): when no notice holds anything of the areas asked for, the model says so (fits=false) instead of
+    bending a scene to fit; `force` is the teacher's answer to that: write from the closest one anyway."""
     cls = cls.for_child(child.age_months)
     traits = (child.characteristics or "").strip()
     chosen = (f"교사가 영역을 '{fixed_area}'로 정했다. 이 영역만 쓰고, 이 영역을 가장 잘 채울 후보를 고른다."
               if fixed_area else "채울 영역 가운데 후보로 가장 잘 채울 수 있는 한 영역을 고른다.")
     used_dates = sorted({item["date"] for item in written})
+    if force:
+        fit_rule = ("- 교사가 꼭 맞는 내용이 없어도 써 달라고 했다. fits를 true로 하고, 가장 가까운 후보를 골라 반드시 쓴다. "
+                    "알림장의 사실은 바꾸지 않고, 영역과 이어지는 모습은 그 활동에서 있을 법한 만큼만 채운다.")
+    else:
+        fit_rule = ("- 맞는 내용이 있는지 먼저 판단한다. 맞는다는 것은 후보의 '이 아이 단락'(또는 특이사항)에 그 영역의 '내용'과 "
+                    "이어지는 이 아이의 행동·말·반응이 실제로 적혀 있다는 뜻이다. evidence로 옮길 문장만 읽고도 그 영역의 모습이라고 "
+                    "말할 수 있어야 한다. 채울 영역 어느 것에도 그런 후보가 하나도 없으면, 알림장에 없는 장면이나 말을 만들어 억지로 잇지 말고 "
+                    "fits를 false, source를 0, area를 채울 영역의 첫 번째, evidence와 content를 빈 글로 낸다. 하나라도 있으면 fits를 true로 하고 쓴다.")
     candidate_lines = []
     for item in candidates:
         mark = " (사건사고 있음)" if item["incident"] else ""
@@ -867,13 +877,14 @@ def build_area_journal_auto(
             "- '반 공통 단락'은 반 전체의 이야기다. 장소·재료·함께한 활동을 아는 배경으로만 쓰고, 그 안의 행동·말·표정"
             "(따옴표 속 말 포함)은 이 아이가 한 것으로 옮기지 않는다. '이 아이 단락'이 다른 놀이를 말하면 이 아이는 그 놀이를 한 것이다. "
             "'이 아이 단락'이 없는 후보만 있으면 반 공통 활동으로 쓰되, 반 공통 단락의 말은 인용하지 않는다.",
+            fit_rule,
             "- [채울 영역]에 없는 영역은 고르지 않는다. [이미 쓴 영역]은 채웠으니 다시 쓰지 않는다. 그 영역의 근거로 쓴 날짜의 "
             "알림장은 다른 후보로 채울 수 없을 때만 고른다.",
             "- 특이사항(다침·다툼)은 평소 놀이로 채울 수 있으면 고르지 않는다. 다른 내용을 골랐으면 특이사항은 한 문장도 옮기지 않는다. "
             "특이사항 자체를 골랐을 때만 가이드의 '사건사고' 절대로 사실 그대로 쓴다. 알림장에 없는 사건사고와 건강·돌봄 사실은 쓰지 않는다.",
             "- 알림장은 보호자에게 쓴 말투(~했어요)다. content는 관찰일지 사무체로 바꿔 쓰고, 보호자에게 하는 말(하원 시 안내, "
             "집에서 살펴봐 달라는 부탁)은 옮기지 않는다.",
-            "- 출력: source는 고른 후보 번호, area는 고른 영역, evidence는 그 후보의 '이 아이 단락'(특이사항을 골랐으면 특이사항)에서 "
+            "- 출력: fits는 위에서 정한 값, source는 고른 후보 번호, area는 고른 영역, evidence는 그 후보의 '이 아이 단락'(특이사항을 골랐으면 특이사항)에서 "
             "근거로 삼은 문장 1~3개를 글 그대로 옮겨 적은 것(줄바꿈 없이), content는 관찰일지 한 단락이다.",
             "- 발달 수준은 아래 이 아이 개월 수 기준으로 쓴다. 첫 문장을 '3-5세 ○○ 영역에서'처럼 연령 구간이나 영역 이름으로 "
             "시작하지 않고 아이가 보이는 모습으로 바로 연다. 본문 어디에도 영역 이름과 '영역'이라는 말을 쓰지 않는다.",
@@ -892,5 +903,5 @@ def build_area_journal_auto(
     )
     payload = {"child_id": child.child_id, "name": child.name, "age_months": child.age_months, "band": cls.band,
                "term": cls.term, "characteristics": traits or None, "allowed": list(allowed), "fixed_area": fixed_area,
-               "written": written, "used_dates": used_dates, "candidates": candidates}
+               "written": written, "used_dates": used_dates, "force": force, "candidates": candidates}
     return _request(AITask.AREA_JOURNAL_AUTO, bundle, user_text, schemas.AREA_JOURNAL_AUTO_SCHEMA, payload)

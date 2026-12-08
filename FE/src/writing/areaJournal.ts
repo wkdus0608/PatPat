@@ -114,3 +114,18 @@ export function autoDraftOf(result: Job['result']): AutoDraft | null {
 export function firstEmptyArea(child: Pick<AreaJournalChild, 'filled_areas'>, areas: readonly Area[]): Area {
   return remainingAreas(child, areas)[0] ?? areas[0];
 }
+
+// 2026-12-08 사용자 요청: 알림장에 그 영역으로 쓸 내용이 없으면 억지로 쓰지 않고 알려 준 뒤, 직접 쓸지 채워 쓸지 고르게 한다.
+export const NO_OTHER_FIT = '다른 알림장에는 쓸 내용이 없어요. 지금 초안은 그대로 있어요.';
+export const FORCED_DRAFT_NOTE = '알림장에 이 영역과 이어지는 내용이 없어 채워 쓴 초안이에요. 실제로 있었던 일인지 확인한 뒤 저장해 주세요.';
+
+/** 작업 결과가 '맞는 내용 없음'이면 그 영역들, 아니면 null. */
+export function noFitAreas(result: Job['result']): Area[] | null {
+  return result?.fits === false && result.areas?.length ? result.areas : null;
+}
+
+export function noFitMessage(areas: readonly Area[]): string {
+  return areas.length === 1
+    ? `이 기간 알림장에는 '${areas[0]}' 영역으로 쓸 내용이 없어요.`
+    : `이 기간 알림장에는 남은 영역(${areas.join(', ')})으로 쓸 내용이 없어요.`;
+}

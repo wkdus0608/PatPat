@@ -6,6 +6,7 @@ import { createV2Api, type AreaJournalChild, type AreaJournalEntry } from '../sr
 import {
   AREA_JOURNAL_FLOW, ageHint, ageLabel, autoBlockedReason, autoDraftOf, autoHint, changedFields, defaultObservedDate, emptyForm,
   firstEmptyArea, formOf, hasContent, isDirty, latestEntry, progressText, remainingAreas, shortDate, snippet, writtenEntries,
+  noFitAreas, noFitMessage,
 } from '../src/writing/areaJournal';
 import { OBSERVATION_AREAS } from '../src/api/v2';
 import { quarterLabel, quarterRange, shiftQuarter } from '../src/writing/journalRange';
@@ -209,4 +210,21 @@ test('the auto draft call sends only the period and the narrowing area, and the 
   assert.deepEqual(JSON.parse(sent.find(item => item.url.includes('/auto-draft'))!.body), {
     date_from: '2026-10-01', date_to: '2026-12-31', exclude_notice_ids: [],
   });
+
+  // 2026-12-08: '그래도 채워 쓰기'만 force를 보낸다
+  sent.length = 0;
+  await api.autoDraftAreaJournal(second, { range: quarter, area: '의사소통', force: true });
+  assert.deepEqual(JSON.parse(sent.find(item => item.url.includes('/auto-draft'))!.body), {
+    date_from: '2026-10-01', date_to: '2026-12-31', area: '의사소통', exclude_notice_ids: [], force: true,
+  });
+});
+
+// 2026-12-08 사용자 요청: 알림장에 그 영역으로 쓸 내용이 없으면 억지로 쓰지 않고 알려 준다.
+test('a nothing-fits result is told apart from a draft and names the areas it could not fill', () => {
+  assert.deepEqual(noFitAreas({ fits: false, areas: ['의사소통'] }), ['의사소통']);
+  assert.equal(autoDraftOf({ fits: false, areas: ['의사소통'] }), null);
+  assert.equal(noFitAreas({ area: '의사소통', observed_date: '2026-11-04', content: PARAGRAPH }), null);
+  assert.equal(noFitAreas(null), null);
+  assert.equal(noFitMessage(['의사소통']), "이 기간 알림장에는 '의사소통' 영역으로 쓸 내용이 없어요.");
+  assert.equal(noFitMessage(['의사소통', '자연탐구']), '이 기간 알림장에는 남은 영역(의사소통, 자연탐구)으로 쓸 내용이 없어요.');
 });

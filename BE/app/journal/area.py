@@ -220,8 +220,10 @@ class AreaJournalService:
         return self.jobs.start(teacher_id, "area_journal_draft", child_id, write)
 
     def auto_draft(self, teacher_id: str, child_id: str, *, date_from: date, date_to: date, area: str | None,
-                   exclude_notice_ids: list[str], protect_text: bool = False) -> dict:
-        """One click: the model picks a confirmed notice and an area still empty in the period and writes that entry."""
+                   exclude_notice_ids: list[str], force: bool = False, protect_text: bool = False) -> dict:
+        """One click: the model picks a confirmed notice and an area still empty in the period and writes that entry.
+        When nothing in the notices belongs to those areas the result is {"fits": False, "areas": [...]} and no text;
+        `force` writes from the closest notice anyway."""
         child = self.child(teacher_id, child_id)
         entries = self.store.list(teacher_id, date_from.isoformat(), date_to.isoformat(), child_id)
         remaining = [name for name in AREAS if not any(entry["area"] == name for entry in entries)]
@@ -258,12 +260,14 @@ class AreaJournalService:
         request = prompts.build_area_journal_auto(
             self.rules, cls=ClassCtx(age_label=age_label, band=age_band_from_label(age_label)),
             child=ChildCtx(child_id=child_id, name=child["name"], characteristics=traits, age_months=months),
-            candidates=candidates, allowed=allowed, written=written, fixed_area=area,
+            candidates=candidates, allowed=allowed, written=written, fixed_area=area, force=force,
         )
 
         def write() -> dict:
             result = self.ai.call(request, teacher_id=teacher_id, protect_text=protect_text, visible_child=child_id)
             data = result.data
+            if not force and data.get("fits") is False:  # 2026-12-08 (user): say so instead of bending a scene to fit
+                return {"fits": False, "areas": allowed}
             source = next((notice for number, notice in enumerate(left, 1) if number == data.get("source")), None)
             if source is None or data.get("area") not in allowed:
                 raise AIBadOutput("관찰일지 초안을 만들지 못했어요. 다시 만들어 주세요.")
