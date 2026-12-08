@@ -285,7 +285,7 @@ python -m unittest discover -s evals -p test_evals.py -q
 | 평가 세트(실패 케이스, 공격 케이스 포함) | `evals/evalset.jsonl` |
 | 러너와 채점 | `evals/run_evals.py`, `evals/grading.py`, `evals/patpat_adapter.py` |
 | 실행별 결과와 이력 | `evals/results/<run_id>.json`, `evals/results/history.csv`(UTF-8 BOM, `change`·`attack_success_rate` 열) |
-| 기준점·개선 회차 기록 | [BASELINE.md](evals/BASELINE.md), [ROUNDS.md](evals/ROUNDS.md)(R1~R32. R29~R32는 러너 측정 없이 가설·커밋과 생성 결과를 기록) |
+| 기준점·개선 회차 기록 | [BASELINE.md](evals/BASELINE.md), [ROUNDS.md](evals/ROUNDS.md)(R1~R32. R29~R32의 러너 측정은 2026-12-08 사후 실행이고 채택·기각은 아직 정하지 않음) |
 | 위협 목록 | [ARCHITECTURE 9절](docs/ARCHITECTURE.md#9-위협-목록) |
 
 ### 실제 모델로 서버 실행
