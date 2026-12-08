@@ -24,8 +24,10 @@ from app.notices.store import CONFIRMED
 from app.rules.loader import AREAS, age_band_from_label
 
 EDITABLE = ("area", "observed_date", "memo", "content")
-# 2026-12-07 (user): the notice-based draft reads this many of the newest confirmed notices of the period, each cut here.
-NOTICE_CANDIDATES = 20
+# 2026-12-08 (user): the notice-based draft chooses from every confirmed notice of the quarter, not only the newest few.
+# A quarter has at most 92 days, so this holds all of it; only a hand-widened period can pass it (then the newest are read).
+# Each notice is cut at NOTICE_CHARS, and its shared paragraph is shortened to keep a whole quarter in one request.
+NOTICE_CANDIDATES = 130
 NOTICE_CHARS = 1800
 
 
@@ -62,6 +64,15 @@ def split_notice(text: str, common_paragraph: str) -> dict:
     if stored and blocks and (len(blocks) > 1 or "".join(blocks[0].split()) == stored):
         shared, blocks = blocks[0], blocks[1:]
     return {"common": shared, "own": "\n".join(blocks), "special": special}
+
+
+def candidate_parts(parts: dict) -> dict:
+    """What one candidate sends. The shared paragraph is only background when the child has a part of their own, so its
+    first sentence (what the class did, where) is enough; without an own part the day's content is all in it."""
+    if not parts["own"]:
+        return parts
+    first = re.split(r"(?<=[.!?])\s+", parts["common"], maxsplit=1)[0]
+    return {**parts, "common": first}
 
 
 def _not_found() -> ApiError:
@@ -233,7 +244,7 @@ class AreaJournalService:
         other_names = self.profile.other_child_names(teacher_id, child_id)
         candidates = []
         for number, notice in enumerate(left, 1):
-            parts = split_notice(notice["edited_text"][:NOTICE_CHARS], notice["common_paragraph"])
+            parts = candidate_parts(split_notice(notice["edited_text"][:NOTICE_CHARS], notice["common_paragraph"]))
             candidates.append({
                 "n": number, "date": notice["target_date"], "incident": bool(notice["incident"] or parts["special"]),
                 **{key: mask_names(value, other_names, replacement="또래") for key, value in parts.items()},

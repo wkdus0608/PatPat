@@ -11,7 +11,7 @@ from app.api.common_responses import COMMON_ERROR_RESPONSES
 from app.auth.dependencies import CurrentTeacher
 from app.children.router import private_response
 from app.jobs.router import JobResponse, job_response
-from app.journal.area import resolve_range
+from app.journal.area import NOTICE_CANDIDATES, resolve_range
 from app.journal.router import _word_response
 from app.schemas.common import ErrorResponse
 from app.services import Services, get_services
@@ -47,7 +47,7 @@ class AreaJournalAutoDraft(BaseModel):
     date_from: date | None = Field(default=None, description="기간 시작일. 없으면 이번 분기 첫날")
     date_to: date | None = Field(default=None, description="기간 종료일. 없으면 이번 분기 마지막 날")
     area: AreaName | None = Field(default=None, description="영역을 정하면 그 영역으로, 없으면 AI가 비어 있는 영역 중에서 고른다.")
-    exclude_notice_ids: list[str] = Field(default_factory=list, max_length=50,
+    exclude_notice_ids: list[str] = Field(default_factory=list, max_length=NOTICE_CANDIDATES,
                                           description="이미 보여 준 근거 알림장(다른 내용으로 다시 만들 때)")
 
 

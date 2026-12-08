@@ -407,6 +407,41 @@ def test_auto_draft_needs_a_confirmed_notice_in_the_period_and_can_avoid_one_alr
         assert len(env.app.state.ai_client.calls_for(AITask.AREA_JOURNAL_AUTO)) == 2
 
 
+# 2026-12-08 (user): '최근 20건'이 아니라 분기 전체의 확정한 알림장에서 고른다.
+def test_auto_draft_chooses_from_every_confirmed_notice_of_the_period(tmp_path):
+    with running_env(tmp_path) as env:
+        child_id, = add_children(env, ["가상하린"])
+        oldest = _confirmed_notice(env, "가상하린", "2026-10-01", "그림책을 보며 멍멍 소리를 냈어요.")
+        for day in range(2, 27):  # 25 newer ones, more than the 20 that used to be read
+            _confirmed_notice(env, "가상하린", f"2026-10-{day:02d}", f"블록을 {day}개 쌓았어요.")
+        sent = []
+
+        def pick_the_oldest(request):
+            sent.append(request.payload["candidates"])
+            last = request.payload["candidates"][-1]
+            return {"source": last["n"], "area": "의사소통", "evidence": last["own"], "content": "소리를 내며 그림책을 봄."}
+
+        env.app.state.ai_client.handlers[AITask.AREA_JOURNAL_AUTO] = pick_the_oldest
+        draft = _result(env, _auto(env, child_id))
+        assert len(sent[0]) == 26 and sent[0][-1]["date"] == "2026-10-01"
+        assert draft["source_notice_id"] == oldest["notice_id"] and draft["observed_date"] == "2026-10-01"
+        # '다른 내용으로 다시' can have left out more than the old limit of 50 ids
+        many = [f"shown-{number}" for number in range(area.NOTICE_CANDIDATES)]
+        assert _auto(env, child_id, exclude_notice_ids=many).status_code == 202
+
+
+@pytest.mark.parametrize("parts, common", [
+    # the child has a part of their own: the shared paragraph is background, its first sentence is enough
+    (("바깥놀이터에서 낙엽을 모았어요. 다 함께 \"와!\" 하고 웃었어요.", "낙엽을 밟았어요.", ""), "바깥놀이터에서 낙엽을 모았어요."),
+    (("유희실에서 공놀이를 했어요", "공을 굴렸어요.", ""), "유희실에서 공놀이를 했어요"),
+    # no own part: what happened that day is all in the shared paragraph
+    (("낙엽을 모았어요. 바구니에 담았어요.", "", "특이사항\n넘어졌어요."), "낙엽을 모았어요. 바구니에 담았어요."),
+])
+def test_a_candidate_keeps_the_shared_paragraph_short_when_the_child_has_a_part(parts, common):
+    split = dict(zip(("common", "own", "special"), parts))
+    assert area.candidate_parts(split) == {**split, "common": common}
+
+
 def test_auto_draft_is_only_for_the_teachers_own_children(tmp_path):
     with running_env(tmp_path) as env:
         child_id, = add_children(env, ["가상하린"])
