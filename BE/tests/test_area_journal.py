@@ -87,6 +87,8 @@ def test_prompt_asks_for_one_connected_paragraph_in_order_from_the_childs_own_ag
     # the assessment never turns a quarrel or something not done yet into an ability shown
     assert "관찰에 없는 능력을 보였다고 쓰지 않는다" in text and "'~하는 경험이 필요함'으로 쓴다" in text
     assert "지적하지 않고, 보인 모습만 평가한다" in text
+    # putting what was seen first must not move later events in front of the help that came before them
+    assert "일어난 순서를 바꾸지 않는다" in text and "교사의 지원 문장 뒤에 쓴다" in text
     # after an incident only what the teacher wrote counts as what the teacher did
     assert "메모에 적힌 조치(처치·연락 등)만이다" in text and "했다고 지어 쓰지 않는다" in text
     assert "이 아이 개월 수(관찰일 기준): 34개월(만 2세)" in text and "- 호칭: 영아" in text

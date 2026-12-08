@@ -803,6 +803,9 @@ def _area_paragraph_lines(cls: ClassCtx, area_text: str, source: str = "메모",
         "- 이어서(교사의 지원): '이에 교사는 …'처럼 교사가 주어인 문장을 빠뜨리지 않는다. 이 문장 없이 평가로 넘어가지 않는다. "
         "관찰한 행동을 보고 교사가 마련한 놀잇감·환경, 건넨 말, 함께한 활동과, 그때 아이가 한 반응을 짧게 쓴다. "
         f"{source}에 있는 지원은 그대로 살리고, 없으면 이 활동과 이 개월 수에 맞는 지원을 그럴듯하게 쓴다.",
+        # 2026-12-08: with what was seen put first, the ending of the play came before the help given in the middle of it
+        f"- 일어난 순서를 바꾸지 않는다. {source}에 교사의 말이나 도움이 적혀 있으면, 관찰에는 그보다 먼저 있었던 행동까지만 "
+        "쓰고, 그 뒤에 있었던 행동·말(마무리한 모습 포함)은 교사의 지원 문장 뒤에 쓴다.",
         # 2026-12-08: asked to always write the support, it made up what the teacher said after a quarrel
         f"- 사건사고를 쓸 때의 교사의 지원은 {source}에 적힌 조치(처치·연락 등)만이다. 적히지 않은 지도·중재·이야기·위로를 "
         "했다고 지어 쓰지 않는다. 앞으로 해 줄 것은 추후 계획에만 쓴다.",
