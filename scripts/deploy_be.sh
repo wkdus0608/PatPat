@@ -4,7 +4,7 @@
 #   az vm run-command invoke -g PATPAT-DEMO-RG -n patpat-demo-india --command-id RunShellScript --scripts @scripts/deploy_be.sh
 # 하는 일: 잠금 → 현재 릴리스 확인 → GitHub에서 clone → DB 백업(/var/backups/patpat) → DB 사본으로 리허설 → app·rules 교체 → 재시작·확인, 실패하면 자동 복구.
 # 리허설의 마이그레이션·API 확인(015~019, 분기 관찰일지 한 단락 표, 아이 개월 수, area-journals·details 경로)은 배포 내용에 맞게 고친다.
-# 2026-12-07 배포: 3853958(알림장에서 영역 이야기 빼기, 옛 규칙 연결 풀기, 서버의 알림장용 영역 코드 지우기), 이어서 dfc775a(장소·시간 확인 질문의 조사 고침 24ca812 포함). 같은 날 efd5119(분기 영역 관찰일지를 알림장에서 골라 쓰기). 2026-12-08 4796098(분기 전체 알림장에서 고르기, 맞는 내용 없으면 알려 주기). 2026-12-09 650521a(분기 영역 관찰일지를 관찰 → 교사의 지원 → 평가 → 추후 계획 순서로, 멘토 피드백). 다음 배포의 previous는 650521a...다.
+# 2026-12-07 배포: 3853958(알림장에서 영역 이야기 빼기, 옛 규칙 연결 풀기, 서버의 알림장용 영역 코드 지우기), 이어서 dfc775a(장소·시간 확인 질문의 조사 고침 24ca812 포함). 같은 날 efd5119(분기 영역 관찰일지를 알림장에서 골라 쓰기). 2026-12-08 4796098(분기 전체 알림장에서 고르기, 맞는 내용 없으면 알려 주기). 2026-12-09 650521a(분기 영역 관찰일지를 관찰 → 교사의 지원 → 평가 → 추후 계획 순서로, 멘토 피드백). 2026-12-10 e701452(역질문에 가명 ID I01 대신 아이 이름). 다음 배포의 previous는 e701452...다.
 set -euo pipefail
 umask 077
 root=/opt/patpat
@@ -13,8 +13,8 @@ service=patpat.service
 owner=azureuser
 python_exe=$be/.venv/bin/python
 branch=ops/request-trace
-target=650521a842c130b25ab7da5d1c08c08e7f566e69
-previous=4796098a0e1e4c9a2d0e76445154f235ba757bf2
+target=e70145294a3fdde513c394c56037757f52e600ba
+previous=650521a842c130b25ab7da5d1c08c08e7f566e69
 short=${target:0:7}
 
 exec 9>"$root/.backend-deploy.lock"
@@ -122,6 +122,11 @@ assert "관찰한 행동 → 교사의 지원 → 평가 → 추후 계획" in p
 guide = open("rules/observation/area_guide.md", encoding="utf-8").read()
 assert "3. 평가:" in guide and "4. 추후 계획:" in guide and "1. 발달 수준:" not in guide, "area journal order"
 assert formal_teacher("선생님을 올려다보며 웃음.") == "교사를 올려다보며 웃음." and formal_teacher("“선생님, 이거 봐요!”") == "“선생님, 이거 봐요!”"
+from app.ai.text_privacy import TextPrivacy
+child = "64ee8f9a-b185-4213-a7a3-45644fbab480"
+privacy = TextPrivacy([(child, "가상서준")], "가상교사", None)
+privacy.encode(child)
+assert privacy.decode("I01이 귤을 먹지 않음") == f"⟦C:{child}⟧이 귤을 먹지 않음", "child id alias in a question"
 print("Rehearsal on a copy of the live database completed")
 PY
 )
