@@ -15,6 +15,9 @@ RESULT_NAME = re.compile(
     rf"(?<![a-z0-9_])(C\d{{2,}})(?![a-z0-9_])(이(?={_AFTER_SUFFIX}))?(이랑|이라고|이|{_AFTER_SUFFIX})?",
     re.IGNORECASE,
 )
+# The review prompt shows each child as 'I07 (C09)', and the model sometimes writes the id alias in a sentence
+# ('I01이 귤을 …'). The group is the id alias; a copied '(C09)' label after it is part of the same mention.
+ID_IN_TEXT = re.compile(r"(?<![A-Za-z0-9_])(I\d{2,})(?![A-Za-z0-9_])(?:\s*\(C\d{2,}\))?")
 # Only a particle that is wrong for the word changes; a right one stays as written ('도윤은', '도윤이 울었다'), so a
 # quote the model copied from the teacher's memo still matches the memo.
 _AFTER_VOWEL = {"이": "가", "은": "는", "을": "를", "과": "와", "이랑": "랑", "이라고": "라고"}
@@ -135,6 +138,8 @@ class TextPrivacy:
         if isinstance(value, str):
             if value in identifiers:
                 return identifiers[value]
+            # A child's id alias inside a sentence becomes that child's name alias, so it is restored like one.
+            value = ID_IN_TEXT.sub(lambda match: self.names.get(identifiers.get(match[1]), match[0]), value)
             return RESULT_NAME.sub(self._restore_name, value)
         if isinstance(value, list):
             return [self._decode(item, identifiers) for item in value]
